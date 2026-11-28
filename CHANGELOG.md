@@ -2,6 +2,24 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-11-28
+
+### Added
+
+- **Cross-source comparisons**: `compare` works between any two sources, so a working copy can be diffed against a published tag — e.g. `plugin_audit spec="file:." compare="github:me/repo#v1.2.0"`. Each side is labelled with its source kind (`registry:`, `directory:`, `github:`).
+- **Changed file paths**: `filesAdded` / `filesRemoved` / `filesChanged` became `{ count, paths }` buckets, listing up to ten paths per bucket (the count stays exact) and rendering as `added:` / `removed:` / `changed:` lines.
+- `src/files.js` (`extensionOf`, `isCodeFile`, `isTextual`, `textToken`, `indexToken`) and `test/files.test.mjs`.
+
+### Changed
+
+- **Content-based comparison for every file**: the archive side now hashes the bytes of entries it does not keep for scanning, instead of recording only `size:N`. That removes the asymmetry that reported unchanged `LICENSE` / `.gitignore` / `icon.svg` / `docs/HANDOFF.md` as modified whenever a directory was compared with an archive.
+- **Text detection by content, not extension**: comparison now classifies text from the bytes (UTF-8 decodable, no NUL, ≤2 MB), so a one-character edit in a `.md` file is visible even when the size is unchanged. Text is hashed with CRLF folded to LF, so a Windows checkout and the published tarball compare equal.
+- `tar.js`'s `onEntry` callback now receives the entry bytes (`(path, size, data)`), which both sources use to build their index; the local source records a normalized `token` per file.
+
+### Tests
+
+- 55 unit tests, still offline: new file-classification and token cases, bucket-shaped diff assertions, and a cross-kind fixture proving that a same-size prose edit is reported, an untouched binary never is, and a same-size binary edit is invisible (documented limitation).
+
 ## [0.6.0] - 2026-11-28
 
 ### Added

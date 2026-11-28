@@ -80,9 +80,9 @@ test('a populated report satisfies the tool output schema', () => {
     hostsRemoved: [{ host: 'github.com', count: 1 }],
     hooksAdded: [{ name: 'postinstall', command: 'node x.js' }],
     hooksRemoved: [{ name: 'preinstall', command: 'node y.js' }],
-    filesAdded: 12,
-    filesRemoved: 3,
-    filesChanged: 2,
+    filesAdded: { count: 12, paths: ['src/a.js', 'src/b.js'] },
+    filesRemoved: { count: 3, paths: ['docs/old.md'] },
+    filesChanged: { count: 2, paths: ['package.json', 'README.md'] },
     patchChanged: true,
     integrityChanged: true
   }

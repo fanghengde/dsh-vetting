@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import { AuditError, parseSpec } from './registry.js'
 import { parseGitHubSpec } from './github.js'
+import { isCodeFile, isTextual, textToken } from './files.js'
 
 /**
  * Ceilings for a local snapshot. They mirror the tarball limits so a directory
@@ -20,13 +21,7 @@ export const LOCAL_LIMITS = {
 /** Directories that are never part of the shipped package. */
 export const SKIP_DIRECTORIES = new Set(['node_modules', '.git', '.hg', '.svn', '.tmp', '.cache'])
 
-const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.json', '.yml', '.yaml'])
 const DIRECTORY_PREFIX = /^(?:file|link):/i
-
-function extensionOf (filePath) {
-  const dot = filePath.lastIndexOf('.')
-  return dot < 0 ? '' : filePath.slice(dot).toLowerCase()
-}
 
 /** Windows drive, UNC, POSIX root, `~`, `./`, `../`, or any path separator. */
 function looksLikePath (text) {
@@ -82,7 +77,7 @@ function toArchivePath (relative) {
  * Follows no symlinks and skips `node_modules`-style trees, so the snapshot
  * describes authored files rather than machine-specific state.
  * @param {string} rootPath
- * @returns {{kind: 'directory', root: string, files: Array<{path: string, size: number, hash: string, text?: string}>, fingerprint: string, filesCount: number, bytes: number, skipped: number, limits: string[]}}
+ * @returns {{kind: 'directory', root: string, files: Array<{path: string, size: number, hash: string, textual: boolean, token: string, text?: string}>, fingerprint: string, filesCount: number, bytes: number, skipped: number, limits: string[]}}
  */
 export function readDirectorySource (rootPath) {
   const root = path.resolve(rootPath)
@@ -146,11 +141,14 @@ export function readDirectorySource (rootPath) {
       }
       bytes += data.length
       const archivePath = toArchivePath(next)
+      const textual = isTextual(data)
       files.push({
         path: archivePath,
         size: data.length,
         hash: createHash('sha256').update(data).digest('hex'),
-        text: TEXT_EXTENSIONS.has(extensionOf(archivePath)) && data.length <= LOCAL_LIMITS.fileBytes
+        textual,
+        token: textual ? textToken(data) : `size:${data.length}`,
+        text: isCodeFile(archivePath) && data.length <= LOCAL_LIMITS.fileBytes
           ? data.toString('utf8')
           : undefined
       })

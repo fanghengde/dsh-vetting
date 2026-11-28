@@ -61,6 +61,17 @@ const DIFF_HOOK = {
   }
 }
 
+/** A file bucket: true total in `count`, up to ten sorted paths in `paths`. */
+const DIFF_FILES = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['count', 'paths'],
+  properties: {
+    count: { type: 'integer' },
+    paths: { type: 'array', items: { type: 'string' } }
+  }
+}
+
 /** Fixed report shape; every field is present so `render` never guards. */
 export const REPORT_SCHEMA = {
   type: 'object',
@@ -186,9 +197,9 @@ export const REPORT_SCHEMA = {
         hostsRemoved: { type: 'array', items: DIFF_HOST },
         hooksAdded: { type: 'array', items: DIFF_HOOK },
         hooksRemoved: { type: 'array', items: DIFF_HOOK },
-        filesAdded: { type: 'integer' },
-        filesRemoved: { type: 'integer' },
-        filesChanged: { type: 'integer' },
+        filesAdded: DIFF_FILES,
+        filesRemoved: DIFF_FILES,
+        filesChanged: DIFF_FILES,
         patchChanged: { type: 'boolean' },
         integrityChanged: { type: 'boolean' }
       }

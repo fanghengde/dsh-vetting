@@ -4,11 +4,16 @@ import { SEVERITY_RANK } from './rules.js'
 
 const MAX_LIST = 10
 
-/** Label a report the way the section header does: `name@version`, else the raw spec. */
+/**
+ * Label a report the way the section header does: `<kind>:<name>@<version>`, so a
+ * local checkout and a published release of the same version stay distinguishable.
+ */
 function labelOf (report) {
   const name = report.provenance.name
   const version = report.provenance.version
-  return name !== '' && version !== '' ? `${name}@${version}` : report.spec
+  const label = name !== '' && version !== '' ? `${name}@${version}` : report.spec
+  const kind = report.source?.kind ?? ''
+  return kind === '' ? label : `${kind}:${label}`
 }
 
 function ruleEntries (findings) {
@@ -49,17 +54,31 @@ function entryKey (entry) {
   return entry.rule ?? entry.host ?? entry.name
 }
 
-/** Count how the file index changed: keys added, removed, same key with a different token. */
-function fileCounts (fromIndex, toIndex) {
-  let added = 0
-  let removed = 0
-  let changed = 0
+function byPath (left, right) {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+/**
+ * How the file index changed: paths added, removed, and kept with a different
+ * token. Every list is sorted and capped so a diff stays readable; `count` is
+ * always the true total.
+ * @returns {{added: {count: number, paths: string[]}, removed: {count: number, paths: string[]}, changed: {count: number, paths: string[]}}}
+ */
+function fileChanges (fromIndex, toIndex) {
+  const added = []
+  const removed = []
+  const changed = []
   for (const [path, token] of toIndex) {
-    if (!fromIndex.has(path)) added += 1
-    else if (fromIndex.get(path) !== token) changed += 1
+    if (!fromIndex.has(path)) added.push(path)
+    else if (fromIndex.get(path) !== token) changed.push(path)
   }
-  for (const path of fromIndex.keys()) if (!toIndex.has(path)) removed += 1
-  return { added, removed, changed }
+  for (const path of fromIndex.keys()) if (!toIndex.has(path)) removed.push(path)
+  const bucket = paths => ({ count: paths.length, paths: paths.sort(byPath).slice(0, MAX_LIST) })
+  return { added: bucket(added), removed: bucket(removed), changed: bucket(changed) }
+}
+
+function emptyFiles () {
+  return { count: 0, paths: [] }
 }
 
 /** An empty diff, used when the comparison cannot be made. */
@@ -75,9 +94,9 @@ export function emptyDiff () {
     hostsRemoved: [],
     hooksAdded: [],
     hooksRemoved: [],
-    filesAdded: 0,
-    filesRemoved: 0,
-    filesChanged: 0,
+    filesAdded: emptyFiles(),
+    filesRemoved: emptyFiles(),
+    filesChanged: emptyFiles(),
     patchChanged: false,
     integrityChanged: false
   }
@@ -111,10 +130,10 @@ export function buildDiff (from, to) {
   diff.hooksAdded = onlyIn(hookEntries(before.hooks), hookEntries(after.hooks))
   diff.hooksRemoved = onlyIn(hookEntries(after.hooks), hookEntries(before.hooks))
 
-  const counts = fileCounts(from.index, to.index)
-  diff.filesAdded = counts.added
-  diff.filesRemoved = counts.removed
-  diff.filesChanged = counts.changed
+  const files = fileChanges(from.index, to.index)
+  diff.filesAdded = files.added
+  diff.filesRemoved = files.removed
+  diff.filesChanged = files.changed
   diff.patchChanged = before.manifest.patch !== after.manifest.patch ||
     before.manifest.patchRows.join('\n') !== after.manifest.patchRows.join('\n')
   diff.integrityChanged = before.provenance.integrity !== '' && after.provenance.integrity !== '' &&
@@ -127,6 +146,6 @@ export function diffIsEmpty (diff) {
   return diff.findingsAdded.length === 0 && diff.findingsRemoved.length === 0 &&
     diff.hostsAdded.length === 0 && diff.hostsRemoved.length === 0 &&
     diff.hooksAdded.length === 0 && diff.hooksRemoved.length === 0 &&
-    diff.filesAdded === 0 && diff.filesRemoved === 0 && diff.filesChanged === 0 &&
+    diff.filesAdded.count === 0 && diff.filesRemoved.count === 0 && diff.filesChanged.count === 0 &&
     !diff.patchChanged
 }

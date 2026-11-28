@@ -69,9 +69,9 @@ test('buildDiff separates added and removed rules, hosts and hooks', () => {
   assert.deepEqual(diff.hostsRemoved, [])
   assert.deepEqual(diff.hooksAdded, [{ name: 'postinstall', command: 'node build.js' }])
   assert.deepEqual(diff.hooksRemoved, [])
-  assert.equal(diff.filesAdded, 2)
-  assert.equal(diff.filesRemoved, 1)
-  assert.equal(diff.filesChanged, 1)
+  assert.deepEqual(diff.filesAdded, { count: 2, paths: ['new.js', 'package.json'] })
+  assert.deepEqual(diff.filesRemoved, { count: 1, paths: ['gone.js'] })
+  assert.deepEqual(diff.filesChanged, { count: 1, paths: ['a.js'] })
   assert.equal(diff.patchChanged, true)
   assert.equal(diff.integrityChanged, true)
 })
@@ -106,14 +106,75 @@ test('auditWithCompare diffs two directories with the same rules', async () => {
 
     const report = await auditWithCompare(newer, { compare: older })
     assert.equal(report.ok, true)
-    assert.equal(report.diff.from, 'demo@0.1.0')
-    assert.equal(report.diff.to, 'demo@0.2.0')
-    assert.equal(report.diff.filesAdded, 1)
-    assert.equal(report.diff.filesChanged, 3) // package.json, cordis.patch.yml, index.js
-    assert.equal(report.diff.filesRemoved, 0)
+    assert.equal(report.diff.from, 'directory:demo@0.1.0')
+    assert.equal(report.diff.to, 'directory:demo@0.2.0')
+    assert.deepEqual(report.diff.filesAdded, { count: 1, paths: ['setup.js'] })
+    assert.equal(report.diff.filesChanged.count, 3) // package.json, cordis.patch.yml, index.js
+    assert.deepEqual(report.diff.filesChanged.paths, ['cordis.patch.yml', 'index.js', 'package.json'])
+    assert.equal(report.diff.filesRemoved.count, 0)
     assert.deepEqual(report.diff.hooksAdded, [{ name: 'postinstall', command: 'node setup.js' }])
     assert.ok(report.diff.findingsAdded.some(entry => entry.rule === 'install-hook'))
     assert.equal(report.diff.patchChanged, true)
+  } finally {
+    removeTree(root, { recursive: true, force: true })
+  }
+})
+
+/** Two directories that differ only in ways a token scheme has to get right. */
+function crossKindTrees () {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-vetting-tokens-'))
+  const older = path.join(root, 'older')
+  const newer = path.join(root, 'newer')
+  for (const dir of [older, newer]) mkdirSync(dir, { recursive: true })
+  const manifest = version => JSON.stringify({ name: 'demo', version, dsh: { bundle: { patch: './cordis.patch.yml' } } })
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03, 0x00])
+  for (const dir of [older, newer]) {
+    writeFileSync(path.join(dir, 'cordis.patch.yml'), '- insert:\n    - id: demo\n')
+    writeFileSync(path.join(dir, 'icon.png'), png)
+  }
+  writeFileSync(path.join(older, 'package.json'), manifest('0.1.0'))
+  writeFileSync(path.join(newer, 'package.json'), manifest('0.2.0'))
+  // Prose that no code rule scans, changed without changing its length.
+  writeFileSync(path.join(older, 'README.md'), '# demo\nA\n')
+  writeFileSync(path.join(newer, 'README.md'), '# demo\nB\n')
+  return { root, older, newer }
+}
+
+test('a prose file changed at the same size is still reported', async () => {
+  const { root, older, newer } = crossKindTrees()
+  try {
+    const report = await auditWithCompare(newer, { compare: older })
+    assert.deepEqual(report.diff.filesChanged.paths, ['README.md', 'package.json'])
+  } finally {
+    removeTree(root, { recursive: true, force: true })
+  }
+})
+
+test('an unchanged binary file is never reported as changed', async () => {
+  const { root, older, newer } = crossKindTrees()
+  try {
+    const report = await auditWithCompare(newer, { compare: older })
+    assert.equal(report.diff.filesChanged.paths.includes('icon.png'), false)
+    assert.equal(report.diff.filesAdded.count, 0)
+    assert.equal(report.diff.filesRemoved.count, 0)
+  } finally {
+    removeTree(root, { recursive: true, force: true })
+  }
+})
+
+test('a binary file edited at the same size stays invisible (documented limit)', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-vetting-binary-'))
+  try {
+    const older = path.join(root, 'older')
+    const newer = path.join(root, 'newer')
+    for (const [dir, byte] of [[older, 0x01], [newer, 0x02]]) {
+      mkdirSync(dir)
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo', version: '0.1.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+      writeFileSync(path.join(dir, 'cordis.patch.yml'), '- insert:\n    - id: demo\n')
+      writeFileSync(path.join(dir, 'blob.bin'), Buffer.from([0x00, 0x10, byte]))
+    }
+    const report = await auditWithCompare(newer, { compare: older })
+    assert.equal(report.diff.filesChanged.count, 0)
   } finally {
     removeTree(root, { recursive: true, force: true })
   }

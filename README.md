@@ -111,20 +111,24 @@ Every successful audit carries an `install` block: the exact identity to install
 | `install.integrity` | `dist.integrity` of that version, verified against the downloaded bytes |
 | `install.fingerprint` | snapshot or archive fingerprint for local and GitHub sources |
 
-`compare` takes a second spec, audits it with the same rules, and reports what moved between the two.
+`compare` takes a second spec, audits it with the same rules, and reports what moved between the two. Both sides may come from different sources, which is the point of `file:` and `github:` support:
 
 ```
 plugin_audit spec="dsh-better-sidebar@0.33.0" compare="dsh-better-sidebar@0.32.0"
+plugin_audit spec="file:./my-plugin" compare="github:me/my-plugin#v1.2.0"
 ```
 
 ```
-compare  dsh-better-sidebar@0.32.0  ->  dsh-better-sidebar@0.33.0
-  verdict:  reject -> reject
-  files:    +13 -4 ~118
-  integrity: changed
+compare  github:me/my-plugin@1.2.0  ->  directory:me/my-plugin@1.3.0
+  verdict:  ok -> review
+  files:    +1 -0 ~2
+  added:    src/new-rule.js
+  changed:  package.json, src/rules.js
 ```
 
-The diff covers findings added and removed (by rule, with severity and count), hosts added and removed, hooks added and removed, files added / removed / changed — content-hash comparisons for every file that was scanned, size comparisons for the rest — plus `patchChanged` and `integrityChanged`. An upgrade that gains a high finding, a new host or a new install hook is exactly what should stop an install; the reverse (findings vanishing without a file change) points at scanner precision, not at the package.
+The diff covers findings added and removed (by rule, with severity and count), hosts added and removed, hooks added and removed, files added / removed / changed — with the changed paths listed, ten per bucket — plus `patchChanged` and `integrityChanged`. Both sides are labelled with their source kind, so `github:` and `directory:` never look like the same kind of evidence.
+
+Files are compared by content on both sides: text is hashed as UTF-8 with CRLF folded to LF (so a Windows checkout and the published tarball compare equal, and a one-line prose edit is visible even at unchanged size); anything that is not text falls back to its byte size in the archive, so a binary that changes without changing size is not detected — the one blind spot the format forces on us. An upgrade that gains a high finding, a new host or a new install hook is exactly what should stop an install; the reverse (findings vanishing without a file change) points at scanner precision, not at the package.
 
 ## Local directories and GitHub
 
@@ -163,7 +167,7 @@ An npm release (`dsh plugin --profile desktop add dsh-vetting`) is prepared in `
 
 ```powershell
 node scripts/smoke.mjs --dir .        # expect REVIEW with no high findings
-npm test                              # 47 unit tests, offline
+npm test                              # 55 unit tests, offline
 ```
 
 ## 中文速览

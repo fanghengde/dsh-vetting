@@ -53,7 +53,7 @@ function isZeroBlock (buffer, offset) {
  * @param {object} options
  * @param {number} [options.maxBytes] - total uncompressed byte ceiling.
  * @param {(path: string, size: number) => boolean} [options.want] - keep this entry's bytes.
- * @param {(path: string, size: number) => void} [options.onEntry] - observe every regular file name.
+ * @param {(path: string, size: number, data: Buffer) => void} [options.onEntry] - observe every regular file, with its bytes.
  * @param {string} [options.strip] - extra leading path segment to remove (e.g. `repo-sha/`).
  * @param {number} [options.maxEntries] - ceiling on kept entries.
  * @returns {{entries:number,totalBytes:number,files:Array<{path:string,size:number,data:Buffer}>,skipped:number,truncated:boolean,error:string}}
@@ -118,7 +118,7 @@ export function walkTar (buffer, options = {}) {
     if (typeflag !== '0' && typeflag !== '7') continue
 
     result.entries++
-    onEntry(path, size)
+    onEntry(path, size, data)
     if (want(path, size)) {
       if (result.files.length >= maxEntries) {
         result.truncated = true

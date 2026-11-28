@@ -82,6 +82,13 @@ function formatBytes (bytes) {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
+/** One `added:/removed:/changed:` line, only when that bucket is non-empty. */
+function pushFileList (lines, label, bucket) {
+  if (bucket.count === 0) return
+  const extra = bucket.count - bucket.paths.length
+  lines.push(`${label}${bucket.paths.join(', ')}${extra > 0 ? ` (+${extra} more)` : ''}`)
+}
+
 /** Render the report as the compact sectioned text the PowerShell script produced. */
 export function renderReport (report) {
   const lines = []
@@ -171,7 +178,10 @@ export function renderReport (report) {
     for (const entry of report.diff.hostsRemoved) lines.push(`  - host ${entry.host} x${entry.count}`)
     for (const entry of report.diff.hooksAdded) lines.push(`  + hook ${entry.name}: ${entry.command}`)
     for (const entry of report.diff.hooksRemoved) lines.push(`  - hook ${entry.name}: ${entry.command}`)
-    lines.push(`  files:    +${report.diff.filesAdded} -${report.diff.filesRemoved} ~${report.diff.filesChanged}`)
+    lines.push(`  files:    +${report.diff.filesAdded.count} -${report.diff.filesRemoved.count} ~${report.diff.filesChanged.count}`)
+    pushFileList(lines, '  added:    ', report.diff.filesAdded)
+    pushFileList(lines, '  removed:  ', report.diff.filesRemoved)
+    pushFileList(lines, '  changed:  ', report.diff.filesChanged)
     if (report.diff.patchChanged) lines.push('  patch:    changed')
     if (report.diff.integrityChanged) lines.push('  integrity: changed')
   }

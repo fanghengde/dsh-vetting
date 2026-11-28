@@ -6,6 +6,7 @@ import { AuditError, fetchPackument, fetchTarball, resolveRegistry, retargetTarb
 import { fetchGitHubTarball, resolveCommit } from './github.js'
 import { classifySpec, readDirectorySource } from './source.js'
 import { walkTar } from './tar.js'
+import { isCodeFile, indexToken } from './files.js'
 import { collectHosts, dependencyFindings, buildScriptFindings, buildScriptsOf, hooksOf, hookFindings, manifestFindings, patchFindings, scanFiles, sortFindings } from './rules.js'
 import { buildReport, emptyReport } from './report.js'
 import { buildDiff } from './diff.js'
@@ -16,18 +17,6 @@ export const LIMITS = {
   unpackedBytes: 96 * 1024 * 1024,
   fileBytes: 2 * 1024 * 1024,
   entries: 2000
-}
-
-const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.json', '.yml', '.yaml'])
-
-function extensionOf (path) {
-  const dot = path.lastIndexOf('.')
-  return dot < 0 ? '' : path.slice(dot).toLowerCase()
-}
-
-/** Text files worth scanning: known extension, inside the per-file cap. */
-function isTextFile (path) {
-  return TEXT_EXTENSIONS.has(extensionOf(path))
 }
 
 function asString (value) {
@@ -229,7 +218,7 @@ function unpackTar (compressed) {
  * @param {object} report - mutated in place.
  * @param {Buffer} tar - uncompressed tar bytes.
  * @param {{strip?: string, index?: Map<string, string>}} [options] - extra leading segment to remove (GitHub archives),
- *   and an optional file index (`path -> sha256:…` for scanned files, `size:…` otherwise) used by version diffs.
+ *   and an optional file index (`path -> sha256:…` for textual files, `size:…` otherwise) used by version diffs.
  */
 function inspectArchive (report, tar, options = {}) {
   const seenPaths = new Set()
@@ -238,16 +227,13 @@ function inspectArchive (report, tar, options = {}) {
     maxBytes: LIMITS.unpackedBytes,
     maxEntries: LIMITS.entries,
     strip: options.strip ?? '',
-    onEntry: (path, size) => {
+    onEntry: (path, size, data) => {
       seenPaths.add(path)
-      if (index !== undefined) index.set(path, `size:${size}`)
+      if (index !== undefined) index.set(path, indexToken(data, size))
     },
-    want: (path, size) => path === 'package.json' || (isTextFile(path) && size <= LIMITS.fileBytes)
+    want: (path, size) => path === 'package.json' || (isCodeFile(path) && size <= LIMITS.fileBytes)
   })
   const textFiles = archive.files.map(file => ({ path: file.path, text: file.data.toString('utf8') }))
-  if (index !== undefined) {
-    for (const file of archive.files) index.set(file.path, `sha256:${createHash('sha256').update(file.data).digest('hex')}`)
-  }
 
   report.payload.files = archive.entries
   report.payload.bytes = archive.totalBytes
@@ -285,7 +271,7 @@ function auditDirectory (spec, plan, options = {}) {
   try {
     const source = readDirectorySource(plan.path)
     if (options.index !== undefined) {
-      for (const file of source.files) options.index.set(file.path, `sha256:${file.hash}`)
+      for (const file of source.files) options.index.set(file.path, file.token)
     }
     report.source = {
       kind: 'directory',
