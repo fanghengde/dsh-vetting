@@ -1,0 +1,152 @@
+# dsh-vetting
+
+安装第三方 DSH 插件前的只读审查工具。`plugin_audit` 只读取 npm registry 与插件 tarball，不落盘、不安装、不改 profile。
+
+## 它回答什么问题
+
+| 问题 | 报告字段 |
+| --- | --- |
+| 这个包是谁发的、什么时候发的、仓库在哪、什么许可证 | `provenance` |
+| 安装时会不会执行脚本 | `hooks` |
+| 它是不是 DSH bundle、注入哪些 client 模块、patch 了什么 | `manifest` |
+| 代码里有没有危险模式（读凭据 / 动态求值 / 子进程 / 删文件 / 裸 socket / 混淆） | `findings`（带 `file:line` 证据） |
+| 会连哪些外部域名，是否超出预期清单 | `hosts`（`unexpected` 标记） |
+| 综合结论 | `verdict`：`ok` / `review` / `reject` / `unknown` |
+
+`verdict` 是分级判断而不是二值门禁：`high` → `reject`；出现 `warn`、存在安装钩子、或 `dsh` 清单声明了非 bundle → `review`；审计失败（包不存在、网络错误、非法 spec）→ `unknown`，并给出 `problem` 与 `reason`。
+
+## 用法
+
+宿主内（已安装并启用本 bundle）：
+
+```
+plugin_audit spec="@vlln/dsh-autofork"
+plugin_audit spec="dsh-better-sidebar@0.33.0"
+```
+
+命令行（开发期）：
+
+```powershell
+node scripts/smoke.mjs dsh-better-sidebar@0.33.0        # 人读文本
+node scripts/smoke.mjs @vlln/dsh-autofork --json        # 原始 JSON
+node scripts/smoke.mjs --dir .                          # 自扫本地目录（不联网）
+```
+
+## 信任层：钉住你审的那一份
+
+报告里的 `provenance.version` 是**解析后确实被审计的版本**，`provenance.integrity` 是 registry 为该版本公布的摘要（`sha512-…`）。下载 tarball 之后先用同一摘要校验字节，再解包扫描：
+
+- 摘要一致 → 报告里的结论对应的是 npm 实际会装的那份字节；
+- 摘要不符 → `problem: "integrity-mismatch"`、`verdict: "unknown"`，报告写明期望值与实际值（不抛异常）；
+- 摘要格式无法识别（不是 sha512/sha256/sha1）→ 不静默放行，`limits` 里写 `integrity-unverified`。
+
+所以“审的和装的是不是同一个东西”不再依赖时间窗：拿 `name@version` + `integrity` 就能对上。
+
+## 缓存
+
+packument 与报告都做进程内缓存（DSH 宿主是长驻进程，重复审同一个包不必重下几十 MB）：
+
+| 缓存 | 键 | 上限 | TTL |
+| --- | --- | --- | --- |
+| packument | `registry\|name` | 8 条 | 5 分钟 |
+| 报告 | `registry\|name@version\|integrity` | 20 条 | 5 分钟 |
+
+命中时返回克隆并把 `scan.cached` 置 `true`，文本报告在风险行末尾标注 `(cached)`。失败结果不缓存（网络抖动不该被记成结论）；`clearCache()` 可整体清空。摘要变了缓存键就变，不会被旧报告冒充。
+
+## 测试
+
+```powershell
+npm test        # node --test test/，30 个用例，断网可跑
+```
+
+用例用自建 ustar 写入器在内存里造 tarball 与源码文件，覆盖 tar 解析（前缀剥离、目录跳过、超限截断）、各规则的命中与不命中（含“自家 API key 不算外泄”“注释里的 eval 不算”）、报告三档判定与文本渲染、输出 schema 的形状一致性。回归基线仍以真实包为准（见下节），两者互补：单测防行为漂移，回归防规则与世界脱节。
+
+## 本地开发安装（重要）
+
+pnpm 的 `file:` 依赖是**拷贝**（profile 里 `nodeLinker: hoisted`）：装完之后改源码不会生效，宿主加载的仍是安装时那份快照。开发期请用 `link:`：
+
+```powershell
+dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
+```
+
+`link:` 会在 `<profile>/node_modules/dsh-vetting` 建 junction 指向源码目录，此后改代码只需**重启 DSH**（ESM 在启动时解析并缓存模块，热改文件不会重新加载）。发布到 registry 后再用普通版本依赖即可。
+
+## 规则集
+
+| 规则 | 级别 | 命中 |
+| --- | --- | --- |
+| `credential-key` | high | `.npmrc` / `id_rsa` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`，且 200 字符内出现文件读取（`readFile` / `createReadStream` / `readdir` / `openSync`）或环境读取（`process.env` / `env[`）；注释里的提及不算 |
+| `secret-exfil` | high | 同一文件里读取**系统/他人凭据库**（`.npmrc` / `id_rsa` / `~/.ssh` / `~/.aws`），且 600 字符内出现 `fetch(` / `https.request` / `net.connect` / `new WebSocket(`；注释里的提及不算。**自家 API key 传进 SDK 不算**——那是正常业务，不是外泄 |
+| `obfuscation` | high | 连续 8 组以上 `\xNN` 转义（手工或打包器伪造的字节串） |
+| `eval-decoded` | high | `eval(` / `new Function(` 与 base64 解码（`atob(` / `Buffer.from(…, 'base64')`）出现在同一处 400 字符内 |
+| `patch-inline-js` | high | `cordis.patch.yml` 出现 `!!js` / `!!js-function` 标签（加载期执行任意 JS，等同于任意代码执行）；注释行不计 |
+| `patch-security-override` | high | patch 行的 `name:` / `id:` 指向安全相关核心行：`sandbox-policy` / `approval` / `tool-fs` / `system-prompt` / `tools` / `authorization` / `fs-sandbox` / `permission` / `tool-bash` / `tool-pwsh` / `tool-jobs`（按最后一段名、去 `dsh-` 前缀比较） |
+| `install-hook` | high / warn | 仅在**安装期**执行的 `preinstall` / `install` / `postinstall`；命令含 curl/wget/node -e/powershell/bash -c/rm -rf/iex 时升为 high |
+| `build-script` | info | `prepare` / `prepack` / `prepublish` / `prepublishOnly` / `postpack`——打包或发布时跑，装到机器上不会执行，只做事后留痕 |
+| `dynamic-eval` | warn | `eval(` / `new Function(` |
+| `destructive-fs` | warn | 删除调用（`rmSync` / `rmdirSync` / `rimraf` / `unlinkSync`）且 160 字符内有 `recursive` / `force` / `rm -rf`——递归删除；`package.json` 不参与（脚本命令由 install-hook / build-script 判） |
+| `fs-delete` | info | 删除单个文件（同上调用但没有递归标记）——临时文件清理属常见做法 |
+| `raw-socket` | warn | `require('net')` / `from 'net'` / `dgram` |
+| `credential-read` | warn | 读取凭据目录（`~/.ssh` / `.ssh/` / `.aws/`），且 300 字符内有文件读取调用——SSH/AWS 管理类插件属正常能力，所以只到 warn |
+| `dependency-source` | warn | `dependencies` / `optionalDependencies` / `peerDependencies` 出现 `git+` / `git:` / `github:` / `http(s):` / `file:` / `link:` / `portal:` / `workspace:` 规格（不在 registry 上，无法审计、通常也装不上离线） |
+| `manifest-missing-patch` | warn | `dsh.bundle.patch` 声明的文件不在 tarball 里 |
+| `manifest-missing-entry` | warn | `exports["."]` 解析到的文件不在 tarball 里（展开 `default` / `import` / `require` 等条件分支） |
+| `manifest-missing-client` | warn | `dsh.client.inject` 非空但没有 `./client` 导出，或其目标文件缺失 |
+| `credential-word` | info | 出现 `credential` / 凭据字样但没有具体凭据路径 |
+| `base64-decode` | info | `atob(` / `Buffer.from(…, 'base64')`——图片与协议载荷也这么做，单独出现不算风险 |
+| `child-process` | info | `child_process` / `execSync` / `spawnSync` / `execFile` |
+| `install-hook-in-code` | info | 代码里提及 `preinstall` / `postinstall` |
+| `dot-env-access` | info | dotenv 文件（`.env` / `.env.local`）——`process.env`、`v.env.X` 这类属性访问不算 |
+
+扫描范围：`.js` `.mjs` `.cjs` `.ts` `.json` `.yml` `.yaml`，单文件 ≤ 2MB；证据取每规则前 3 个文件的首个命中行，行文本压缩空白后截断 90 字符（匹配点不在行首时窗口以 `…` 开头）。
+
+判定粒度：`high` 一律要求「材料 + 动作」同时出现（读凭据要邻近文件/环境读取，外泄要邻近网络调用，混淆求值要邻近 base64 解码），单个关键词只到 `info`；这样中文界面文案里的「凭据」字样不会把插件打成 REJECT。
+
+`patch-*` 与 `manifest-*` 是结构性检查而不是文本规则：前者解析 patch 层本身（这是 bundle 装载期唯一会执行任意代码的入口），后者把 manifest 的声明和 tarball 里真实存在的文件对照——声明了入口却缺文件，插件装上就是坏的。
+
+`EXPECTED_HOSTS`（接入 `dsh.internal` / `www.w3.org` / `localhost` / `127.0.0.1`）只影响 `hosts[].unexpected` 标记，不参与 `verdict`：本地回环与 DSH 内部地址属于正常通信，W3C 域名基本是 SVG 命名空间。
+
+## 回归样本
+
+改动规则后跑这三个，结论应与下表一致（2026-11-28 实测）：
+
+| 样本 | 期望 | 实测 |
+| --- | --- | --- |
+| `dsh-better-sidebar@0.33.0` | REJECT，主因是 patch 层 | 1 high：`patch-inline-js`（`disabled: !!js "[...ctx.loader.entries()]…"`）；info：`credential-word` ×28、`child-process` ×9、`base64-decode` ×5、`dot-env-access` ×4；hosts 以 github.com ×123 为主 |
+| `@vlln/dsh-autofork` | OK | 0 findings |
+| `cc-safety-net@2.8.3` | OK（安全工具自身不因正则字面量报警） | 仅 info：`fs-delete` ×1、`child-process` ×6、`credential-word` ×5、`base64-decode` ×4、`dot-env` ×6 |
+| `dsh-mcp-connector@0.2.122` | OK（自持 API key 不算外泄） | 仅 info：`credential-word` ×50、`dot-env` ×4、`child-process` ×3、`base64-decode` ×2、`build-script` ×1、`fs-delete` ×1 |
+| `@xrn1997/dsh-session-delete@0.11.0` | OK（`prepack` 不算安装钩子） | 仅 info：`build-script` ×1、`credential-word` ×2 |
+| `billion-context@0.1.216` | 不因体量失败 | REVIEW，`raw-socket` warn ×1（46MB packument 在 64MB 上限内，未触发 corgi 回退） |
+| `dsh-plugin-does-not-exist-xyz` | UNKNOWN，不抛异常 | `problem: not-found (… HTTP 404)` |
+
+## 边界
+
+- 只审计 registry 包；`file:`、`git+`、`github:`、tarball URL、本地路径一律返回 `problem: "unsupported-spec"`。
+- 不对客户端渲染代码做浏览器环境推断，不做 AST 数据流分析——规则是文本匹配，用于分流「可以装」「需要人看一眼」「别装」，不做证明。
+- 硬上限：tarball 40MB（压缩）、解压总量 96MB、单文件 2MB、最多 2000 个保留文件、packument 64MB；触顶写入 `limits` 而不是抛错。
+- packument 超过 64MB 时自动回退到 npm 的 corgi 文档（`application/vnd.npm.install-v1+json`）：仍能定位版本与 tarball，但 `maintainers` / `published` 为空，并在 `limits` 里注明 `packument-too-large`——降级要可见，不能静默。
+- 缓存只活在这个进程里（TTL 5 分钟、条目数封顶），不写盘；进程退出即消失。
+
+## 与 `scripts/dsh-plugin-audit.ps1` 的差异
+
+| 项目 | PowerShell 版 | 本插件 | 说明 |
+| --- | --- | --- | --- |
+| `.env` 命中 | 归入 `secrets-access`（high） | 拆成 `dot-env-access`（info），且只认 dotenv 文件 | `process.env` / `v.env.X` 是属性访问，不算；凭据部分再拆成 `credential-key`（high，需邻近读取动作）/ `credential-word`（info） |
+| 依赖计数 | `@($null.PSObject.Properties).Count` 在字段缺失时得 **1** | 缺失即 **0** | PS 5.1 的 `@($null).Count == 1` 陷阱 |
+| `repository` | 原样打印 `git+https://…git` | 去掉 `git+` 前缀与 `.git` 后缀 | 便于直接打开 |
+| 临时目录 | `%TEMP%\dsh-audit-*`，finally 删除 | 不落盘（Buffer + zlib + 自写 tar 解析） | 无残留、无中途崩溃遗留 |
+| 结论 | 只有原始命中清单 | 追加 `verdict` 三档 + `unexpected` host 标记 | 便于「该不该装」一目了然 |
+| 单文件扫描 | 无上限 | 单文件 ≤2MB、最多 2000 条目、总量 96MB | 防 zip bomb / 超长扫描 |
+
+自扫已知现象：本插件自己的 `src/rules.js` 是规则字面量表，`node scripts/smoke.mjs --dir .` 自扫得到 `review`（warn 全部来自 `dynamic-eval` / `raw-socket` 的 pattern 字符串，info 来自规则名与 `child_process` 字样），没有 high。测试里的攻击样本用 `test/samples.mjs` 在运行时拼装，所以开发树本身也不会被自己的规则打成 REJECT。这是文本匹配的必然结果，不代表插件行为；对外部插件无影响。
+
+判定基线：拿本机已装的 7 个插件跑过一遍（better-sidebar / autofork / cc-safety-net / mcp-connector / session-delete / windows-mcp / billion-context），目前只有 better-sidebar 是 REJECT，且理由是可复现的 `!!js`——噪音水平可用于日常判读。
+
+## 发布
+
+- 包名 `dsh-vetting`（npm 公开、MIT、GitHub `fanghengde/dsh-vetting`）。`publishConfig.registry` 固定 `https://registry.npmjs.org/`——本机 npm 默认走 `registry.npmmirror.com` 镜像，只适合安装，发布必须打到源站。
+- 发布前检查：`npm test`（30 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（15 个文件，不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
+- 版本策略：`0.x` 阶段 minor 进位表示规则或输出契约变化（新增字段、改 verdict 语义），patch 只修 bug；`schema` 变化（`REPORT_SCHEMA`）必须走 minor，并有 `test/schema.test.mjs` 兜底。
+- 本地开发：`dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline`，改完**重启 DSH** 才生效。
+

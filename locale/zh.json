@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "插件审查",
+    "description": "安装前先把已发布插件的 tarball 审一遍，给出带 file:line 证据的分级结论，而不是二值判断。",
+    "detail": "docs/DETAIL.md"
+  }
+}

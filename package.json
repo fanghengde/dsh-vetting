@@ -1,0 +1,58 @@
+{
+  "name": "dsh-vetting",
+  "version": "0.3.0",
+  "private": false,
+  "type": "module",
+  "description": "Vet a DSH plugin's published tarball before installing it: integrity-checked download, install hooks, DSH manifest, code-scan findings with file:line evidence, network hosts and a graded verdict.",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "security",
+    "audit",
+    "supply-chain",
+    "vetting"
+  ],
+  "author": "Fanghengde",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fanghengde/dsh-vetting.git"
+  },
+  "homepage": "https://github.com/fanghengde/dsh-vetting#readme",
+  "bugs": {
+    "url": "https://github.com/fanghengde/dsh-vetting/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "package.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
