@@ -167,7 +167,7 @@ An npm release (`dsh plugin --profile desktop add dsh-vetting`) is prepared in `
 
 ```powershell
 node scripts/smoke.mjs --dir .        # expect REVIEW with no high findings
-npm test                              # 59 unit tests, offline
+npm test                              # 60 unit tests, offline
 ```
 
 ## 中文速览

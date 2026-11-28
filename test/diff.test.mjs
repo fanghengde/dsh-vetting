@@ -6,8 +6,9 @@ import { test } from 'node:test'
 
 import { gunzipSync } from 'node:zlib'
 
-import { auditWithCompare, recordEntry } from '../src/audit.js'
+import { auditWithCompare, fillArchiveIndex } from '../src/audit.js'
 import { buildDiff, diffIsEmpty, emptyDiff } from '../src/diff.js'
+import { fileToken } from '../src/files.js'
 import { emptyReport } from '../src/report.js'
 import { readDirectorySource } from '../src/source.js'
 import { walkTar } from '../src/tar.js'
@@ -217,8 +218,10 @@ test('comparing a directory with an archive reports only what really changed', (
     const asSnapshot = readDirectorySource(workspace)
     const directoryIndex = new Map(asSnapshot.files.map(file => [file.path, file.token]))
     const indexOf = tarball => {
+      const collected = new Map()
+      walkTar(gunzipSync(tarball), { strip: 'package/', onEntry: (name, size, data) => collected.set(name, fileToken(data, size)) })
       const index = new Map()
-      walkTar(gunzipSync(tarball), { strip: 'package/', onEntry: (name, size, data) => recordEntry(index, name, size, data) })
+      fillArchiveIndex(collected, index)
       return index
     }
     const archiveIndex = indexOf(archive)
@@ -237,4 +240,15 @@ test('comparing a directory with an archive reports only what really changed', (
   } finally {
     removeTree(root, { recursive: true, force: true })
   }
+})
+
+test('the archive index keeps the first 2000 paths and counts the rest', () => {
+  const collected = new Map()
+  for (let index = 0; index < 2101; index += 1) collected.set(`f${String(index).padStart(4, '0')}.txt`, `size:${index}`)
+  const index = new Map()
+  const dropped = fillArchiveIndex(collected, index)
+  assert.equal(dropped, 101)
+  assert.equal(index.size, 2000)
+  assert.equal([...index.keys()][0], 'f0000.txt')
+  assert.equal([...index.keys()].at(-1), 'f1999.txt')
 })

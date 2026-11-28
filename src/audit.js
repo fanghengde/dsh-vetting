@@ -214,15 +214,18 @@ function unpackTar (compressed) {
 }
 
 /**
- * Record one archive entry in the version-diff index. Exported so tests apply the
- * same token decision the audit applies, including the entry cap.
- * @param {Map<string, string>|undefined} [index]
- * @param {string} path
- * @param {number} size
- * @param {Uint8Array} data
+ * Copy an archive's collected tokens into the version-diff index, keeping the same
+ * subset the directory side keeps: the first `LIMITS.entries` paths in path order.
+ * Exportable so tests apply the same rule instead of re-deriving it.
+ * @param {Map<string, string>} collected - every entry seen during the walk.
+ * @param {Map<string, string>} index - destination.
+ * @returns {number} how many entries were dropped by the cap.
  */
-export function recordEntry (index, path, size, data) {
-  if (index !== undefined && index.size < LIMITS.entries) index.set(path, fileToken(data, size))
+export function fillArchiveIndex (collected, index) {
+  const paths = [...collected.keys()].sort()
+  const kept = paths.slice(0, LIMITS.entries)
+  for (const path of kept) index.set(path, collected.get(path))
+  return paths.length - kept.length
 }
 
 /**
@@ -235,16 +238,21 @@ export function recordEntry (index, path, size, data) {
 function inspectArchive (report, tar, options = {}) {
   const seenPaths = new Set()
   const index = options.index
+  const collected = index === undefined ? undefined : new Map()
   const archive = walkTar(tar, {
     maxBytes: LIMITS.unpackedBytes,
     maxEntries: LIMITS.entries,
     strip: options.strip ?? '',
     onEntry: (path, size, data) => {
       seenPaths.add(path)
-      recordEntry(index, path, size, data)
+      if (collected !== undefined) collected.set(path, fileToken(data, size))
     },
     want: (path, size) => path === 'package.json' || (isCodeFile(path) && size <= LIMITS.fileBytes)
   })
+  if (collected !== undefined) {
+    const dropped = fillArchiveIndex(collected, index)
+    if (dropped > 0) report.limits.push(`diff-index-capped: ${LIMITS.entries} of ${collected.size} files`)
+  }
   const textFiles = archive.files.map(file => ({ path: file.path, text: file.data.toString('utf8') }))
 
   report.payload.files = archive.entries

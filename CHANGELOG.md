@@ -19,11 +19,11 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 - Text tokens fold CRLF to LF before hashing, so a Windows checkout and the published tarball of the same file compare equal.
 - `tar.js`'s `onEntry` callback now receives the entry bytes (`(path, size, data)`); the local source records a token per file from the same function.
-- The diff index is capped at the same 2000 entries as the file scan, so a package above the cap compares the same subset on both sides; the audit limit note still says so.
+- The diff index keeps at most 2000 entries per side, the first 2000 in path order, so both sides keep the same subset whenever the tree fits the cap. Above the cap the comparison can over-report additions and removals; the archive side now says so with a `diff-index-capped` limit note (the local side already reported `local-truncated`).
 
 ### Tests
 
-- 59 unit tests, still offline: file classification and token cases (CRLF folding, 2 MB boundary, binary content hash), a directory-vs-archive fixture using the production token function (proving the false positives are gone and a same-size prose edit is reported), and a rendered-diff case covering the ` (+N more)` truncation.
+- 60 unit tests, still offline: file classification and token cases (CRLF folding, 2 MB boundary, binary content hash), a directory-vs-archive fixture using the production token function (proving the false positives are gone and a same-size prose edit is reported), and a rendered-diff case covering the ` (+N more)` truncation.
 
 ## [0.6.0] - 2026-11-28
 

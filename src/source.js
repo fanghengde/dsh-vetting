@@ -6,7 +6,7 @@ import path from 'node:path'
 
 import { AuditError, parseSpec } from './registry.js'
 import { parseGitHubSpec } from './github.js'
-import { fileToken, isCodeFile, isTextual } from './files.js'
+import { fileToken, isCodeFile } from './files.js'
 
 /**
  * Ceilings for a local snapshot. They mirror the tarball limits so a directory
@@ -77,7 +77,7 @@ function toArchivePath (relative) {
  * Follows no symlinks and skips `node_modules`-style trees, so the snapshot
  * describes authored files rather than machine-specific state.
  * @param {string} rootPath
- * @returns {{kind: 'directory', root: string, files: Array<{path: string, size: number, hash: string, textual: boolean, token: string, text?: string}>, fingerprint: string, filesCount: number, bytes: number, skipped: number, limits: string[]}}
+ * @returns {{kind: 'directory', root: string, files: Array<{path: string, size: number, hash: string, token: string, text?: string}>, fingerprint: string, filesCount: number, bytes: number, skipped: number, limits: string[]}}
  */
 export function readDirectorySource (rootPath) {
   const root = path.resolve(rootPath)
@@ -141,12 +141,10 @@ export function readDirectorySource (rootPath) {
       }
       bytes += data.length
       const archivePath = toArchivePath(next)
-      const textual = isTextual(data)
       files.push({
         path: archivePath,
         size: data.length,
         hash: createHash('sha256').update(data).digest('hex'),
-        textual,
         token: fileToken(data, data.length),
         text: isCodeFile(archivePath) && data.length <= LOCAL_LIMITS.fileBytes
           ? data.toString('utf8')
