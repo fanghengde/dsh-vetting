@@ -1,4 +1,4 @@
-/** DSH bundle entry: registers the `plugin_audit` tool. @module dsh-vetting */
+/** DSH bundle entry: registers the `plugin_vetting` tool. @module dsh-vetting */
 
 import { auditWithCompare } from './audit.js'
 import { renderReport } from './report.js'
@@ -240,7 +240,7 @@ function readArgs (args) {
 /** @param {import('cordis').Context} ctx */
 export function apply (ctx) {
   ctx.tools.register({
-    name: 'plugin_audit',
+    name: 'plugin_vetting',
     description: 'Audit a DSH plugin before installing it. For a published npm package it downloads the registry tarball and verifies the published digest; for a local directory ("file:", "link:" or a path) it snapshots the files in place and fingerprints them; for "github:user/repo[#ref]" it resolves one commit and fingerprints that archive. Every source reports install hooks, the dsh manifest, code-scan findings with file:line evidence, external hosts, a copy-pasteable install identity and a graded verdict (ok|review|reject|unknown). Pass `compare` to diff against another version. Read-only: nothing is written to disk and nothing is installed.',
     parameters: PARAMETERS,
     output: {

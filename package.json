@@ -1,6 +1,6 @@
 {
   "name": "dsh-vetting",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": false,
   "type": "module",
   "description": "Vet a DSH plugin before installing it: audit a published npm tarball (integrity-checked), a local directory (fingerprinted) or a GitHub repository pinned to a commit, with install hooks, DSH manifest, code-scan findings with file:line evidence, network hosts, a copy-pasteable install identity, an optional version diff and a graded verdict.",

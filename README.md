@@ -2,10 +2,10 @@
 
 Vet a DSH plugin **before** you install it.
 
-`dsh-vetting` adds a `plugin_audit` tool to [DeepSeek Harness](https://github.com/deepseek-ai). Give it a package spec and it downloads the published tarball, verifies it against the registry's `dist.integrity` digest, reads it in memory, and returns a graded verdict with `file:line` evidence — install hooks, the DSH manifest, dangerous code patterns, outbound hosts. It audits three sources with the same checks: registry packages, local directories (`file:`, `link:`, or a path — fingerprinted snapshot of the working copy), and GitHub repositories (`github:user/repo[#ref]` — resolved to one commit, fingerprinted archive). Every report ends with a copy-pasteable `install` identity, and `compare` shows what changed between two versions.
+`dsh-vetting` adds a `plugin_vetting` tool to [DeepSeek Harness](https://github.com/deepseek-ai). Give it a package spec and it downloads the published tarball, verifies it against the registry's `dist.integrity` digest, reads it in memory, and returns a graded verdict with `file:line` evidence — install hooks, the DSH manifest, dangerous code patterns, outbound hosts. It audits three sources with the same checks: registry packages, local directories (`file:`, `link:`, or a path — fingerprinted snapshot of the working copy), and GitHub repositories (`github:user/repo[#ref]` — resolved to one commit, fingerprinted archive). Every report ends with a copy-pasteable `install` identity, and `compare` shows what changed between two versions.
 
 ```
-plugin_audit spec="dsh-better-sidebar@0.33.0"
+plugin_vetting spec="dsh-better-sidebar@0.33.0"
 ```
 
 ```
@@ -114,8 +114,8 @@ Every successful audit carries an `install` block: the exact identity to install
 `compare` takes a second spec, audits it with the same rules, and reports what moved between the two. Both sides may come from different sources, which is the point of `file:` and `github:` support:
 
 ```
-plugin_audit spec="dsh-better-sidebar@0.33.0" compare="dsh-better-sidebar@0.32.0"
-plugin_audit spec="file:./my-plugin" compare="github:me/my-plugin#v1.2.0"
+plugin_vetting spec="dsh-better-sidebar@0.33.0" compare="dsh-better-sidebar@0.32.0"
+plugin_vetting spec="file:./my-plugin" compare="github:me/my-plugin#v1.2.0"
 ```
 
 ```

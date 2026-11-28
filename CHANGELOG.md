@@ -2,6 +2,12 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-11-28
+
+### Changed
+
+- **The tool is now `plugin_vetting`** (it was `plugin_audit`). The bundle and its install identity were renamed to `dsh-vetting` in 0.3.0, but the tool name had stayed behind; tool names and package names are independent namespaces, so this is the matching rename. Update any saved prompts or notes that call `plugin_audit` — nothing else changes: same parameters (`spec`, `compare`, `registry`), same report shape, same rules.
+
 ## [0.7.0] - 2026-11-28
 
 ### Added
@@ -11,7 +17,7 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- **A directory compared with an archive reported unchanged files as modified.** The archive side built its file index from the entries it kept for scanning, so `LICENSE`, `.gitignore`, `icon.svg`, `docs/HANDOFF.md` and every other file outside the code extension list were recorded as `size:N` while the directory side recorded a content hash. Both sides now hash the bytes they send to the index (`recordEntry` in `src/audit.js`, `fileToken` in `src/files.js`).
+- **A directory compared with an archive reported unchanged files as modified.** The archive side built its file index from the entries it kept for scanning, so `LICENSE`, `.gitignore`, `icon.svg`, `docs/HANDOFF.md` and every other file outside the code extension list were recorded as `size:N` while the directory side recorded a content hash. Both sides now hash the bytes they send to the index (`fillArchiveIndex` in `src/audit.js`, `fileToken` in `src/files.js`).
 - **A same-size edit outside the code extensions was invisible.** Files were classified as text by extension, so a one-character change in a `.md` file (or any other unscanned text) compared equal. Comparison now classifies text by content (UTF-8 decodable, no NUL, ≤ 2 MB), and the diff file lists make the change visible.
 - **Binary files are compared by content too**: the archive side has the bytes anyway, so a same-size binary edit no longer hides — and a directory-vs-directory comparison regained the sensitivity it had before 0.7.0.
 

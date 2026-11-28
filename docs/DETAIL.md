@@ -1,6 +1,8 @@
 # dsh-vetting
 
-安装第三方 DSH 插件前的只读审查工具。`plugin_audit` 对 registry 包只读取 npm 元数据与 tarball（不落盘、不安装、不改 profile）；对本地目录只读取文件、就地生成快照指纹；对 GitHub 仓库先解析到具体 commit、再下载该 commit 的归档并算指纹。
+安装第三方 DSH 插件前的只读审查工具。`plugin_vetting` 对 registry 包只读取 npm 元数据与 tarball（不落盘、不安装、不改 profile）；对本地目录只读取文件、就地生成快照指纹；对 GitHub 仓库先解析到具体 commit、再下载该 commit 的归档并算指纹。
+
+> 命名：bundle 名、npm 包名与安装身份都是 `dsh-vetting`；**工具名是 `plugin_vetting`**（0.8.0 起，之前叫 `plugin_audit`）。两者是不同命名空间，改包名不会连带改工具名。
 
 ## 它回答什么问题
 
@@ -20,13 +22,13 @@
 宿主内（已安装并启用本 bundle）：
 
 ```
-plugin_audit spec="@vlln/dsh-autofork"
-plugin_audit spec="dsh-better-sidebar@0.33.0"
-plugin_audit spec="file:./my-plugin"          # 本地目录快照
-plugin_audit spec="link:D:/Workspace/my-plugin"
-plugin_audit spec="github:fanghengde/dsh-vetting"        # 解析到 commit 后审
-plugin_audit spec="github:fanghengde/dsh-vetting#v0.4.0" # 指定 ref
-plugin_audit spec="dsh-better-sidebar@0.33.0" compare="dsh-better-sidebar@0.32.0"  # 版本差异
+plugin_vetting spec="@vlln/dsh-autofork"
+plugin_vetting spec="dsh-better-sidebar@0.33.0"
+plugin_vetting spec="file:./my-plugin"          # 本地目录快照
+plugin_vetting spec="link:D:/Workspace/my-plugin"
+plugin_vetting spec="github:fanghengde/dsh-vetting"        # 解析到 commit 后审
+plugin_vetting spec="github:fanghengde/dsh-vetting#v0.4.0" # 指定 ref
+plugin_vetting spec="dsh-better-sidebar@0.33.0" compare="dsh-better-sidebar@0.32.0"  # 版本差异
 ```
 
 命令行（开发期）：

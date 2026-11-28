@@ -2,7 +2,7 @@
  * Attack samples for the rule tests, assembled from fragments at runtime.
  *
  * The plugin's own scanner is a text matcher, so keeping the literals whole in
- * this file would make `plugin_audit` (and `smoke.mjs --dir .`) flag this
+ * this file would make `plugin_vetting` (and `smoke.mjs --dir .`) flag this
  * repository's test fixtures. Building them from pieces keeps the fixtures
  * realistic while leaving the source tree clean.
  */
