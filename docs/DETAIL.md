@@ -145,7 +145,8 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 
 ## 发布
 
-- 包名 `dsh-vetting`（npm 公开、MIT、GitHub `fanghengde/dsh-vetting`）。`publishConfig.registry` 固定 `https://registry.npmjs.org/`——本机 npm 默认走 `registry.npmmirror.com` 镜像，只适合安装，发布必须打到源站。
+- 包名 `dsh-vetting`（MIT，GitHub `fanghengde/dsh-vetting`）。发布现状：**GitHub 已发布**（`dsh plugin --profile desktop add github:fanghengde/dsh-vetting` 实测可装）；**npm 待账号**，代码与 `publishConfig` 已就绪。
+- `publishConfig.registry` 固定 `https://registry.npmjs.org/`——本机 npm 默认走 `registry.npmmirror.com` 镜像，只适合安装，发布必须打到源站。
 - 发布前检查：`npm test`（30 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（15 个文件，不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
 - 版本策略：`0.x` 阶段 minor 进位表示规则或输出契约变化（新增字段、改 verdict 语义），patch 只修 bug；`schema` 变化（`REPORT_SCHEMA`）必须走 minor，并有 `test/schema.test.mjs` 兜底。
 - 本地开发：`dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline`，改完**重启 DSH** 才生效。

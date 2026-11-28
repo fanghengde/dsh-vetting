@@ -99,17 +99,19 @@ Registry packages only: `name`, `name@version`, `@scope/name`, `@scope/name@vers
 
 ## Install
 
-Published to npm as `dsh-vetting`:
+From GitHub (verified: pnpm resolves `0.3.0` in ~5 s):
 
 ```powershell
-dsh plugin --profile desktop add dsh-vetting
+dsh plugin --profile desktop add github:fanghengde/dsh-vetting
 ```
 
-During development, install from a checkout with `link:` so edits take effect (after restarting DSH):
+From a checkout — a junction, so edits apply after restarting DSH:
 
 ```powershell
 dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 ```
+
+An npm release (`dsh plugin --profile desktop add dsh-vetting`) is prepared in `package.json` (`publishConfig.registry` pinned to `registry.npmjs.org`); publishing is pending an npm account.
 
 ## Verify the vetting tool itself
 
