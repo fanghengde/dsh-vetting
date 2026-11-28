@@ -2,6 +2,21 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-28
+
+### Added
+
+- **Local directory sources**: `file:./dir`, `link:../dir`, absolute paths and `./`/`../`/`~` paths are now audited in place, with the same install-hook, DSH-manifest, patch-layer, code-rule and host checks as a registry tarball. `source = { kind, path, fingerprint, files, bytes }` is a new top-level report field (`kind` is `registry`, `directory` or empty when the audit failed).
+- **Snapshot fingerprints**: a directory audit hashes every kept file (`path`, `size`, content sha256) into `source.fingerprint`, so two snapshots can be compared even though a working copy has no registry digest. `limits` names the gap explicitly (`integrity-unverified: local directory has no registry digest`).
+- `src/source.js` (`classifySpec`, `readDirectorySource`, `fingerprintOf`, `LOCAL_LIMITS`, `SKIP_DIRECTORIES`) and `test/source.test.mjs` (9 cases: classification, skip rules, fingerprint stability and sensitivity, per-file cap, symlink skip, provenance/evidence for a directory audit, missing manifest, missing path).
+
+### Changed
+
+- `auditSpec` classifies the spec first and dispatches to the registry or directory pipeline; both share one `applyPackageChecks` so a new rule cannot apply to only one source.
+- Local snapshots skip `node_modules`, `.git`, `.hg`, `.svn`, `.tmp`, `.cache` and symlinks; files above 2 MB are counted and hashed but not scanned. Ceilings: 2000 files / 96 MB, reported in `limits`.
+- Local audits are never cached (a working copy changes on disk); `scripts/smoke.mjs --dir` and `--json` now go through `auditSpec`, so the smoke harness exercises the shipped code path.
+- Rejected sources (`git+`, `github:`, remote tarball URLs) now say what to do instead: clone it and audit the directory.
+
 ## [0.3.0] - 2026-11-28
 
 First public release under the name `dsh-vetting` (MIT).

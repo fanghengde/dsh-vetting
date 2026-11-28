@@ -34,10 +34,22 @@ const FINDING = {
 export const REPORT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['ok', 'spec', 'verdict', 'problem', 'reason', 'provenance', 'payload', 'hooks', 'manifest', 'findings', 'hosts', 'scan', 'limits'],
+  required: ['ok', 'spec', 'source', 'verdict', 'problem', 'reason', 'provenance', 'payload', 'hooks', 'manifest', 'findings', 'hosts', 'scan', 'limits'],
   properties: {
     ok: { type: 'boolean' },
     spec: { type: 'string' },
+    source: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'path', 'fingerprint', 'files', 'bytes'],
+      properties: {
+        kind: { type: 'string' },
+        path: { type: 'string' },
+        fingerprint: { type: 'string' },
+        files: { type: 'integer' },
+        bytes: { type: 'integer' }
+      }
+    },
     verdict: { type: 'string', enum: ['ok', 'review', 'reject', 'unknown'] },
     problem: { type: 'string' },
     reason: { type: 'string' },
@@ -125,7 +137,7 @@ const PARAMETERS = {
   properties: {
     spec: {
       type: 'string',
-      description: 'Package spec to audit: "name", "name@version", "@scope/name" or "@scope/name@version". Local paths and git URLs are rejected.'
+      description: 'Package spec to audit: "name", "name@version", "@scope/name", "@scope/name@version", or a local directory ("file:./dir", "link:../dir", or a path). Git URLs and remote tarballs are rejected.'
     },
     registry: {
       type: 'string',
@@ -147,7 +159,7 @@ function readArgs (args) {
 export function apply (ctx) {
   ctx.tools.register({
     name: 'plugin_audit',
-    description: 'Audit a published npm plugin before installing it into DSH. Downloads the registry tarball, inspects it in memory and reports install hooks, the dsh manifest, code-scan findings with file:line evidence, external hosts and a graded verdict (ok|review|reject|unknown). Read-only: nothing is written to disk and nothing is installed.',
+    description: 'Audit a DSH plugin before installing it. For a published npm package it downloads the registry tarball and verifies the published digest; for a local directory ("file:", "link:" or a path) it snapshots the files in place and fingerprints them. Both paths report install hooks, the dsh manifest, code-scan findings with file:line evidence, external hosts and a graded verdict (ok|review|reject|unknown). Read-only: nothing is written to disk and nothing is installed.',
     parameters: PARAMETERS,
     output: {
       schema: REPORT_SCHEMA,

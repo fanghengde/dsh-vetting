@@ -42,6 +42,7 @@ test('a populated report satisfies the tool output schema', () => {
   const doc = emptyReport('dsh-better-sidebar@0.33.0')
   doc.ok = true
   doc.verdict = 'reject'
+  doc.source = { kind: 'directory', path: 'D:\\Workspace\\dsh-vetting', fingerprint: 'sha256:abc', files: 3, bytes: 1024 }
   doc.provenance.name = 'dsh-better-sidebar'
   doc.provenance.version = '0.33.0'
   doc.provenance.maintainers = ['huanlin']

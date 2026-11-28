@@ -2,7 +2,7 @@
 
 Vet a DSH plugin **before** you install it.
 
-`dsh-vetting` adds a `plugin_audit` tool to [DeepSeek Harness](https://github.com/deepseek-ai). Give it a package spec and it downloads the published tarball, verifies it against the registry's `dist.integrity` digest, reads it in memory, and returns a graded verdict with `file:line` evidence — install hooks, the DSH manifest, dangerous code patterns, outbound hosts.
+`dsh-vetting` adds a `plugin_audit` tool to [DeepSeek Harness](https://github.com/deepseek-ai). Give it a package spec and it downloads the published tarball, verifies it against the registry's `dist.integrity` digest, reads it in memory, and returns a graded verdict with `file:line` evidence — install hooks, the DSH manifest, dangerous code patterns, outbound hosts. Give it a local directory (`file:`, `link:`, or a path) and it does the same checks on a fingerprinted snapshot of the working copy instead.
 
 ```
 plugin_audit spec="dsh-better-sidebar@0.33.0"
@@ -11,6 +11,8 @@ plugin_audit spec="dsh-better-sidebar@0.33.0"
 ```
 dsh-better-sidebar@0.33.0  ->  REJECT
 risk: 1 high, 0 warn, 4 info | files 444, scanned 9.41 MB | payload 549 files, 20.06 MB
+
+source: registry https://registry.npmjs.org
 
 provenance
   maintainers: huanlin, menghuan1918
@@ -87,15 +89,26 @@ Full table, thresholds and the PowerShell predecessor's differences: [`docs/DETA
 
 ## Trust model
 
-- **Integrity-checked**: the downloaded bytes must match the digest the registry publishes for that exact version; a mismatch is reported as `integrity-mismatch`, never silently scanned.
-- **Read-only**: nothing is installed, and nothing is written to disk — the tarball is gunzipped and parsed in memory.
+- **Integrity-checked (registry)**: the downloaded bytes must match the digest the registry publishes for that exact version; a mismatch is reported as `integrity-mismatch`, never silently scanned.
+- **Fingerprinted (local)**: a directory audit reports `source.fingerprint`, a sha256 over every kept file's path, size and content hash. Compare two snapshots to know whether anything changed; a local source has no registry digest, so `limits` says so instead of pretending it is pinned.
+- **Read-only**: nothing is installed, and nothing is written to disk — the tarball is gunzipped and parsed in memory, and a directory is only read.
 - **Bounded**: 40 MB compressed tarball, 96 MB unpacked, 2 MB per file, 2000 files, 64 MB packument with an abbreviated-metadata fallback. Every ceiling is reported in `limits` instead of failing silently.
-- **Cached in memory only**: packuments and reports for 5 minutes (keyed by registry + name@version + integrity), so a second audit is instant; nothing survives the process.
+- **Cached in memory only**: registry packuments and reports for 5 minutes (keyed by registry + name@version + integrity), so a second audit is instant; nothing survives the process. Local snapshots are never cached — they change on disk.
 - **No other network**: only the registry packument and the tarball URL from it.
+
+## Local directories
+
+| Input | Treated as |
+| --- | --- |
+| `file:./my-plugin`, `link:../my-plugin` | that directory |
+| `D:/code/my-plugin`, `/opt/my-plugin`, `./my-plugin`, `../my-plugin`, `~/my-plugin` | that directory |
+| everything with a `/` that is not `@scope/name` | that directory |
+
+The snapshot keeps authored files and skips `node_modules`, `.git`, `.hg`, `.svn`, `.tmp`, `.cache` and symlinks; the skip count lands in `scan.filesSkipped`. Files over 2 MB are counted and hashed but not scanned (they are reported in `payload`). Install hooks, the DSH manifest, the patch layer, the code rules, evidence paths and hosts are the same checks the tarball path runs — so a working copy can be vetted before it is ever published.
 
 ## Scope
 
-Registry packages only: `name`, `name@version`, `@scope/name`, `@scope/name@version`. Local paths and git specs are rejected with `unsupported-spec` — the tool audits what npm would install, not a working copy. Findings are text matches and structural manifest checks, not a proof: it is a triage tool for "install / look closer / don't install".
+Two sources: published registry packages (`name`, `name@version`, `@scope/name`, `@scope/name@version`) and local directories. Git URLs, `github:` specs and remote tarball URLs are rejected with `unsupported-spec` (clone and audit the directory in the meantime) — GitHub sources are the next planned source. Findings are text matches and structural manifest checks, not a proof: it is a triage tool for "install / look closer / don't install".
 
 ## Install
 
@@ -119,12 +132,12 @@ An npm release (`dsh plugin --profile desktop add dsh-vetting`) is prepared in `
 
 ```powershell
 node scripts/smoke.mjs --dir .        # expect REVIEW with two known noise hits, no high
-npm test                              # 30 unit tests, offline
+npm test                              # 39 unit tests, offline
 ```
 
 ## 中文速览
 
-安装前审查第三方 DSH 插件：只读下载 tarball、先按 `dist.integrity` 校验字节、内存解包，再给出带 `file:line` 证据的分级结论（`ok` / `review` / `reject` / `unknown`）。不安装、不落盘、只访问 registry。`unknown` 不等于安全。详细规则表与回归基线见 [`docs/DETAIL.md`](docs/DETAIL.md)。
+安装前审查第三方 DSH 插件：registry 包会只读下载 tarball、先按 `dist.integrity` 校验字节、内存解包；本地目录（`file:` / `link:` / 路径）则就地取快照并给出可复算的 `source.fingerprint`。两者跑同一套规则，给出带 `file:line` 证据的分级结论（`ok` / `review` / `reject` / `unknown`）。不安装、不落盘；registry 包只访问 registry。`unknown` 不等于安全。详细规则表与回归基线见 [`docs/DETAIL.md`](docs/DETAIL.md)。
 
 ## License
 

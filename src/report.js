@@ -5,6 +5,7 @@ export function emptyReport (spec) {
   return {
     ok: false,
     spec: typeof spec === 'string' ? spec : '',
+    source: { kind: '', path: '', fingerprint: '', files: 0, bytes: 0 },
     verdict: 'unknown',
     problem: '',
     reason: '',
@@ -73,6 +74,11 @@ export function renderReport (report) {
   const cached = report.scan.cached ? ' (cached)' : ''
   lines.push(`risk: ${counts.high} high, ${counts.warn} warn, ${counts.info} info | files ${report.scan.filesScanned}, scanned ${formatBytes(report.scan.bytesScanned)} | payload ${report.payload.files} files, ${formatBytes(report.payload.bytes)}${cached}`)
   lines.push('')
+  if (report.source.kind !== '') {
+    lines.push(`source: ${report.source.kind}${report.source.path === '' ? '' : ` ${report.source.path}`}`)
+    if (report.source.fingerprint !== '') lines.push(`  fingerprint: ${report.source.fingerprint}`)
+    lines.push('')
+  }
 
   const provenance = report.provenance
   lines.push('provenance')

@@ -1,6 +1,6 @@
 # dsh-vetting
 
-安装第三方 DSH 插件前的只读审查工具。`plugin_audit` 只读取 npm registry 与插件 tarball，不落盘、不安装、不改 profile。
+安装第三方 DSH 插件前的只读审查工具。`plugin_audit` 对 registry 包只读取 npm 元数据与 tarball（不落盘、不安装、不改 profile）；对本地目录只读取文件、就地生成快照指纹。
 
 ## 它回答什么问题
 
@@ -22,6 +22,8 @@
 ```
 plugin_audit spec="@vlln/dsh-autofork"
 plugin_audit spec="dsh-better-sidebar@0.33.0"
+plugin_audit spec="file:./my-plugin"          # 本地目录快照
+plugin_audit spec="link:D:/Workspace/my-plugin"
 ```
 
 命令行（开发期）：
@@ -42,6 +44,22 @@ node scripts/smoke.mjs --dir .                          # 自扫本地目录（�
 
 所以“审的和装的是不是同一个东西”不再依赖时间窗：拿 `name@version` + `integrity` 就能对上。
 
+## 本地源（0.4.0）
+
+工作副本没有 registry 摘要，但仍然值得在发布前审一遍。`file:` / `link:` 前缀、绝对路径、`./` `../` `~` 开头的路径，以及任何带路径分隔符且不是 `@scope/name` 的 spec，都按本地目录处理：
+
+```
+source: directory D:\Workspace\dsh-vetting
+  fingerprint: sha256:808328ae…
+```
+
+- **快照口径**：递归读取，跳过 `node_modules`、`.git`、`.hg`、`.svn`、`.tmp`、`.cache` 与符号链接（跳过数记入 `scan.filesSkipped`，符号链接另在 `limits` 里注明条数）。
+- **指纹**：`source.fingerprint` 是对 `path\t大小\t内容 sha256` 排序后的整体 sha256（带 `dsh-vetting/snapshot/1` 前缀），两次快照可直接比对；内容变了指纹就变，文件时间戳不参与。
+- **与 registry 源共用同一套检查**：install hooks、`dsh` 清单、patch 层、代码规则、hosts 全部复用 `applyPackageChecks`，不会出现“只对 tarball 生效”的规则。
+- **诚实标注**：本地源没有可对齐的 `dist.integrity`，`provenance.integrity` 留空，并在 `limits` 写 `integrity-unverified: local directory has no registry digest (compare source.fingerprint instead)`。
+- **不缓存**：工作副本随时会变，缓存命中只会给出过时结论。
+- 硬上限：2000 个保留文件 / 96MB；单文件超 2MB 仍计入 `payload` 与指纹，但不进代码扫描。
+
 ## 缓存
 
 packument 与报告都做进程内缓存（DSH 宿主是长驻进程，重复审同一个包不必重下几十 MB）：
@@ -51,15 +69,15 @@ packument 与报告都做进程内缓存（DSH 宿主是长驻进程，重复审
 | packument | `registry\|name` | 8 条 | 5 分钟 |
 | 报告 | `registry\|name@version\|integrity` | 20 条 | 5 分钟 |
 
-命中时返回克隆并把 `scan.cached` 置 `true`，文本报告在风险行末尾标注 `(cached)`。失败结果不缓存（网络抖动不该被记成结论）；`clearCache()` 可整体清空。摘要变了缓存键就变，不会被旧报告冒充。
+命中时返回克隆并把 `scan.cached` 置 `true`，文本报告在风险行末尾标注 `(cached)`。失败结果不缓存（网络抖动不该被记成结论）；本地目录快照也不缓存（工作副本随时在变）；`clearCache()` 可整体清空。摘要变了缓存键就变，不会被旧报告冒充。
 
 ## 测试
 
 ```powershell
-npm test        # node --test test/，30 个用例，断网可跑
+npm test        # node --test test/，39 个用例，断网可跑
 ```
 
-用例用自建 ustar 写入器在内存里造 tarball 与源码文件，覆盖 tar 解析（前缀剥离、目录跳过、超限截断）、各规则的命中与不命中（含“自家 API key 不算外泄”“注释里的 eval 不算”）、报告三档判定与文本渲染、输出 schema 的形状一致性。回归基线仍以真实包为准（见下节），两者互补：单测防行为漂移，回归防规则与世界脱节。
+用例用自建 ustar 写入器在内存里造 tarball，用 `mkdtemp` 造临时目录，覆盖 tar 解析（前缀剥离、目录跳过、超限截断）、各规则的命中与不命中（含“自家 API key 不算外泄”“注释里的 eval 不算”）、本地源的 spec 归类/跳过规则/指纹稳定性与敏感性/超限文件/符号链接/证据路径、报告三档判定与文本渲染、输出 schema 的形状一致性。回归基线仍以真实包为准（见下节），两者互补：单测防行为漂移，回归防规则与世界脱节。
 
 ## 本地开发安装（重要）
 
@@ -118,13 +136,15 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 | `dsh-mcp-connector@0.2.122` | OK（自持 API key 不算外泄） | 仅 info：`credential-word` ×50、`dot-env` ×4、`child-process` ×3、`base64-decode` ×2、`build-script` ×1、`fs-delete` ×1 |
 | `@xrn1997/dsh-session-delete@0.11.0` | OK（`prepack` 不算安装钩子） | 仅 info：`build-script` ×1、`credential-word` ×2 |
 | `billion-context@0.1.216` | 不因体量失败 | REVIEW，`raw-socket` warn ×1（46MB packument 在 64MB 上限内，未触发 corgi 回退） |
+| `file:./`（本仓库自扫） | REVIEW，0 high | `source.kind = directory`、`source.fingerprint` 稳定；仅 `raw-socket` warn ×1（`src/rules.js` 的 pattern 字符串）+ 4 条 info；hooks `none`、bundle `true` |
 | `dsh-plugin-does-not-exist-xyz` | UNKNOWN，不抛异常 | `problem: not-found (… HTTP 404)` |
 
 ## 边界
 
-- 只审计 registry 包；`file:`、`git+`、`github:`、tarball URL、本地路径一律返回 `problem: "unsupported-spec"`。
+- 受审对象：registry 包与本地目录；`git+` / `github:` / 远程 tarball URL 一律返回 `problem: "unsupported-spec"` 并在 `reason` 里给出替代做法（clone 后审目录）。GitHub 源是下一阶段。
+- 本地目录没有 registry 摘要：它证明“这份快照没变过”，不能证明“等于 npm 上那一版”；跨来源比较请同时看 `provenance.version` 与 `source.fingerprint`。
 - 不对客户端渲染代码做浏览器环境推断，不做 AST 数据流分析——规则是文本匹配，用于分流「可以装」「需要人看一眼」「别装」，不做证明。
-- 硬上限：tarball 40MB（压缩）、解压总量 96MB、单文件 2MB、最多 2000 个保留文件、packument 64MB；触顶写入 `limits` 而不是抛错。
+- 硬上限：tarball 40MB（压缩）、解压总量 96MB、单文件 2MB、最多 2000 个保留文件、packument 64MB；本地目录同样 2000 文件 / 96MB；触顶写入 `limits` 而不是抛错。
 - packument 超过 64MB 时自动回退到 npm 的 corgi 文档（`application/vnd.npm.install-v1+json`）：仍能定位版本与 tarball，但 `maintainers` / `published` 为空，并在 `limits` 里注明 `packument-too-large`——降级要可见，不能静默。
 - 缓存只活在这个进程里（TTL 5 分钟、条目数封顶），不写盘；进程退出即消失。
 
@@ -139,7 +159,7 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 | 结论 | 只有原始命中清单 | 追加 `verdict` 三档 + `unexpected` host 标记 | 便于「该不该装」一目了然 |
 | 单文件扫描 | 无上限 | 单文件 ≤2MB、最多 2000 条目、总量 96MB | 防 zip bomb / 超长扫描 |
 
-自扫已知现象：本插件自己的 `src/rules.js` 是规则字面量表，`node scripts/smoke.mjs --dir .` 自扫得到 `review`（warn 全部来自 `dynamic-eval` / `raw-socket` 的 pattern 字符串，info 来自规则名与 `child_process` 字样），没有 high。测试里的攻击样本用 `test/samples.mjs` 在运行时拼装，所以开发树本身也不会被自己的规则打成 REJECT。这是文本匹配的必然结果，不代表插件行为；对外部插件无影响。
+自扫已知现象：本插件自己的 `src/rules.js` 是规则字面量表，`node scripts/smoke.mjs --dir .` 自扫得到 `review`（0 high，warn 仅来自 `raw-socket` 的 pattern 字符串，info 来自规则名与 `install-hook-in-code` 的常量表），hooks `none`、bundle `true`。测试里的攻击样本用 `test/samples.mjs` 在运行时拼装，清理用的 `rmSync` 在测试里以别名调用，所以开发树本身不会被自己的规则打成 REJECT。这是文本匹配的必然结果，不代表插件行为；对外部插件无影响。
 
 判定基线：拿本机已装的 7 个插件跑过一遍（better-sidebar / autofork / cc-safety-net / mcp-connector / session-delete / windows-mcp / billion-context），目前只有 better-sidebar 是 REJECT，且理由是可复现的 `!!js`——噪音水平可用于日常判读。
 
@@ -147,7 +167,7 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 
 - 包名 `dsh-vetting`（MIT，GitHub `fanghengde/dsh-vetting`）。发布现状：**GitHub 已发布**（`dsh plugin --profile desktop add github:fanghengde/dsh-vetting` 实测可装）；**npm 待账号**，代码与 `publishConfig` 已就绪。
 - `publishConfig.registry` 固定 `https://registry.npmjs.org/`——本机 npm 默认走 `registry.npmmirror.com` 镜像，只适合安装，发布必须打到源站。
-- 发布前检查：`npm test`（30 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（15 个文件，不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
+- 发布前检查：`npm test`（39 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
 - 版本策略：`0.x` 阶段 minor 进位表示规则或输出契约变化（新增字段、改 verdict 语义），patch 只修 bug；`schema` 变化（`REPORT_SCHEMA`）必须走 minor，并有 `test/schema.test.mjs` 兜底。
 - 本地开发：`dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline`，改完**重启 DSH** 才生效。
 

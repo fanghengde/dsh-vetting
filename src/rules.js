@@ -271,7 +271,7 @@ export function scanFiles (files, maxEvidence = 3) {
     })
   }
 
-  // eval() on decoded base64 is code hidden in plain sight.
+  // Decoding a payload and then evaluating it is code hidden in plain sight.
   let decodedEvalCount = 0
   const decodedEvalEvidence = []
   for (const file of files) {

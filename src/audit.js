@@ -1,8 +1,9 @@
-/** Audit orchestration: resolve -> download -> unpack in memory -> rules -> report. @module dsh-vetting/audit */
+/** Audit orchestration: classify -> fetch or snapshot -> checks -> report. @module dsh-vetting/audit */
 
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { AuditError, fetchPackument, fetchTarball, parseSpec, resolveRegistry, retargetTarball } from './registry.js'
+import { AuditError, fetchPackument, fetchTarball, resolveRegistry, retargetTarball } from './registry.js'
+import { classifySpec, readDirectorySource } from './source.js'
 import { walkTar } from './tar.js'
 import { collectHosts, dependencyFindings, buildScriptFindings, buildScriptsOf, hooksOf, hookFindings, manifestFindings, patchFindings, scanFiles, sortFindings } from './rules.js'
 import { buildReport, emptyReport } from './report.js'
@@ -62,7 +63,8 @@ function publishedOf (packument, version) {
 /**
  * In-memory caches so a repeated audit does not re-download megabytes of tarball
  * or a 46 MB packument. Entries are keyed by content identity, never mutate the
- * cached copy, and expired entries are dropped on read.
+ * cached copy, and expired entries are dropped on read. Local snapshots are never
+ * cached: they change on disk, so a stale answer would be a wrong answer.
  */
 export const CACHE = {
   ttlMs: 5 * 60 * 1000,
@@ -118,9 +120,15 @@ export function integrityProblem (buffer, integrity) {
   return actual === expected ? '' : `expected ${integrity}, got ${algorithm}-${actual}`
 }
 
+/** Works for both archive entries (`data`) and snapshot entries (`text`). */
+function textOf (file) {
+  if (typeof file.text === 'string') return file.text
+  return file.data === undefined ? '' : file.data.toString('utf8')
+}
+
 function patchTextOf (files) {
   const patch = files.find(file => file.path === 'cordis.patch.yml' || file.path === 'cordis.patch.yaml')
-  return patch === undefined ? '' : patch.data.toString('utf8')
+  return patch === undefined ? '' : textOf(patch)
 }
 
 function patchRowsOf (text) {
@@ -132,6 +140,29 @@ function patchRowsOf (text) {
     if (rows.length >= 25) break
   }
   return rows
+}
+
+function parseManifest (file) {
+  const text = textOf(file)
+  if (text === '') throw new AuditError('invalid-package', 'package.json is too large to read')
+  let pkg
+  try {
+    pkg = JSON.parse(text)
+  } catch (error) {
+    throw new AuditError('invalid-package', `package.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (pkg === null || typeof pkg !== 'object') throw new AuditError('invalid-package', 'package.json is not an object')
+  return pkg
+}
+
+/** Everything that is read straight off the package manifest. */
+function fillManifestProvenance (report, pkg) {
+  report.provenance.name = asString(pkg.name)
+  report.provenance.version = asString(pkg.version)
+  report.provenance.repository = repositoryOf(pkg.repository)
+  report.provenance.license = licenceOf(pkg.license)
+  report.provenance.dependencies = Object.keys(pkg.dependencies ?? {}).length
+  report.provenance.peerDependencies = Object.keys(pkg.peerDependencies ?? {}).length
 }
 
 /** Pull the version document, or fail with `not-found`. */
@@ -150,21 +181,98 @@ function selectVersion (packument, requested, name) {
 }
 
 /**
- * Audit one registry spec.
- * @param {string} spec - `name`, `name@version`, `@scope/name` or `@scope/name@version`.
- * @param {{registry?: string, signal?: AbortSignal}} [options]
- * @returns {Promise<object>} the fixed-shape report.
+ * The checks shared by every source: hooks, dsh manifest, patch layer, code scan.
+ * @param {object} report - mutated in place.
  */
-export async function auditSpec (spec, options = {}) {
+function applyPackageChecks (report, { pkg, textFiles, seenPaths, patchText }) {
+  const hooks = hooksOf(pkg)
+  report.hooks = hooks
+  const buildScripts = buildScriptsOf(pkg)
+  const dsh = pkg.dsh !== null && typeof pkg.dsh === 'object' ? pkg.dsh : null
+  if (dsh !== null) {
+    report.manifest.bundle = dsh.bundle === undefined ? 'false' : 'true'
+    const inject = Array.isArray(dsh.client?.inject) ? dsh.client.inject.filter(entry => typeof entry === 'string') : []
+    report.manifest.clientInject = inject
+    report.manifest.patch = JSON.stringify(dsh).slice(0, 400)
+  }
+  report.manifest.patchRows = patchRowsOf(patchText)
+
+  report.findings = sortFindings([
+    ...hookFindings(hooks),
+    ...buildScriptFindings(buildScripts),
+    ...patchFindings(patchText),
+    ...manifestFindings(pkg, seenPaths),
+    ...dependencyFindings(pkg),
+    ...scanFiles(textFiles)
+  ])
+  report.hosts = collectHosts(textFiles)
+  report.scan.filesScanned = textFiles.length
+  report.scan.bytesScanned = textFiles.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0)
+}
+
+function fail (report, error) {
+  if (error instanceof Error && error.name === 'AbortError') throw error
+  report.ok = false
+  if (error instanceof AuditError) {
+    report.problem = error.code
+    report.reason = error.message
+  } else {
+    report.problem = 'unknown'
+    report.reason = error instanceof Error ? error.message : String(error)
+  }
+}
+
+/**
+ * Audit a directory in place: the same checks as a tarball, with a snapshot
+ * fingerprint standing in for the registry digest.
+ * @param {string} spec - the spec as the caller typed it.
+ * @param {{path: string}} plan
+ */
+function auditDirectory (spec, plan) {
+  const report = emptyReport(spec)
+  try {
+    const source = readDirectorySource(plan.path)
+    report.source = {
+      kind: 'directory',
+      path: source.root,
+      fingerprint: source.fingerprint,
+      files: source.filesCount,
+      bytes: source.bytes
+    }
+    report.limits.push('integrity-unverified: local directory has no registry digest (compare source.fingerprint instead)')
+    report.limits.push(...source.limits)
+    report.payload.files = source.filesCount
+    report.payload.bytes = source.bytes
+    report.scan.filesSkipped = source.skipped
+
+    const manifestFile = source.files.find(file => file.path === 'package.json')
+    if (manifestFile === undefined) throw new AuditError('invalid-package', `${source.root} has no package.json at its root`)
+    const pkg = parseManifest(manifestFile)
+    fillManifestProvenance(report, pkg)
+    report.provenance.maintainers = maintainersOf({}, pkg)
+
+    const textFiles = source.files
+      .filter(file => typeof file.text === 'string')
+      .map(file => ({ path: file.path, text: file.text }))
+    const seenPaths = new Set(source.files.map(file => file.path))
+    applyPackageChecks(report, { pkg, textFiles, seenPaths, patchText: patchTextOf(source.files) })
+    report.ok = true
+  } catch (error) {
+    fail(report, error)
+  }
+  return buildReport(report)
+}
+
+/** Audit one published registry spec. */
+async function auditRegistry (spec, plan, options) {
   const report = emptyReport(spec)
   let cacheKey = ''
   try {
-    const parsed = parseSpec(spec)
     const registry = resolveRegistry(options.registry)
-    const packument = await cachedPackument(parsed.name, registry, options.signal)
-    const { version, manifest } = selectVersion(packument, parsed.version, parsed.name)
+    const packument = await cachedPackument(plan.name, registry, options.signal)
+    const { version, manifest } = selectVersion(packument, plan.version, plan.name)
     const integrity = asString(manifest.dist?.integrity)
-    cacheKey = `${registry}|${parsed.name}@${version}|${integrity}`
+    cacheKey = `${registry}|${plan.name}@${version}|${integrity}`
     const cached = cacheRead(reportCache, cacheKey, Date.now())
     if (cached !== undefined) {
       const hit = structuredClone(cached)
@@ -176,7 +284,8 @@ export async function auditSpec (spec, options = {}) {
       report.limits.push('packument-too-large: maintainers/published unavailable (abbreviated metadata)')
     }
 
-    report.provenance.name = parsed.name
+    report.source = { kind: 'registry', path: registry, fingerprint: '', files: 0, bytes: 0 }
+    report.provenance.name = plan.name
     report.provenance.version = version
     report.provenance.integrity = integrity
     report.provenance.maintainers = maintainersOf(packument, manifest)
@@ -187,17 +296,17 @@ export async function auditSpec (spec, options = {}) {
     report.provenance.peerDependencies = Object.keys(manifest.peerDependencies ?? {}).length
 
     const tarballUrl = asString(manifest.dist?.tarball)
-    if (tarballUrl === '') throw new AuditError('invalid-package', `${parsed.name}@${version} declares no dist.tarball`)
+    if (tarballUrl === '') throw new AuditError('invalid-package', `${plan.name}@${version} declares no dist.tarball`)
 
     const compressed = await fetchTarball(retargetTarball(tarballUrl, registry), {
       signal: options.signal,
       maxBytes: LIMITS.tarballBytes,
-      name: `${parsed.name}@${version}`
+      name: `${plan.name}@${version}`
     })
     if (integrity !== '') {
       const mismatch = integrityProblem(compressed, integrity)
       if (mismatch === 'unsupported') report.limits.push('integrity-unverified: unsupported dist.integrity format')
-      else if (mismatch !== '') throw new AuditError('integrity-mismatch', `${parsed.name}@${version} tarball ${mismatch}`)
+      else if (mismatch !== '') throw new AuditError('integrity-mismatch', `${plan.name}@${version} tarball ${mismatch}`)
     }
 
     let tar
@@ -218,61 +327,43 @@ export async function auditSpec (spec, options = {}) {
       want: (path, size) => path === 'package.json' || (isTextFile(path) && size <= LIMITS.fileBytes)
     })
     const textFiles = archive.files.map(file => ({ path: file.path, text: file.data.toString('utf8') }))
-    const patchText = patchTextOf(archive.files)
 
     report.payload.files = archive.entries
     report.payload.bytes = archive.totalBytes
-    report.scan.filesScanned = textFiles.length
     report.scan.filesSkipped = archive.skipped
-    report.scan.bytesScanned = textFiles.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0)
     if (archive.truncated) report.limits.push(archive.error === '' ? 'archive-truncated' : archive.error)
 
     const manifestFile = archive.files.find(file => file.path === 'package.json')
     if (manifestFile === undefined) throw new AuditError('invalid-package', 'tarball has no root package.json')
-    let pkg
-    try {
-      pkg = JSON.parse(manifestFile.data.toString('utf8'))
-    } catch (error) {
-      throw new AuditError('invalid-package', `package.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (pkg === null || typeof pkg !== 'object') throw new AuditError('invalid-package', 'package.json is not an object')
-    report.provenance.dependencies = Object.keys(pkg.dependencies ?? {}).length
-    report.provenance.peerDependencies = Object.keys(pkg.peerDependencies ?? {}).length
+    const pkg = parseManifest(manifestFile)
+    fillManifestProvenance(report, pkg)
+    report.provenance.maintainers = maintainersOf(packument, pkg)
 
-    const hooks = hooksOf(pkg)
-    report.hooks = hooks
-    const buildScripts = buildScriptsOf(pkg)
-    const dsh = pkg.dsh !== null && typeof pkg.dsh === 'object' ? pkg.dsh : null
-    if (dsh !== null) {
-      report.manifest.bundle = dsh.bundle === undefined ? 'false' : 'true'
-      const inject = Array.isArray(dsh.client?.inject) ? dsh.client.inject.filter(entry => typeof entry === 'string') : []
-      report.manifest.clientInject = inject
-      report.manifest.patch = JSON.stringify(dsh).slice(0, 400)
-    }
-    report.manifest.patchRows = patchRowsOf(patchText)
-
-    report.findings = sortFindings([
-      ...hookFindings(hooks),
-      ...buildScriptFindings(buildScripts),
-      ...patchFindings(patchText),
-      ...manifestFindings(pkg, seenPaths),
-      ...dependencyFindings(pkg),
-      ...scanFiles(textFiles)
-    ])
-    report.hosts = collectHosts(textFiles)
+    applyPackageChecks(report, { pkg, textFiles, seenPaths, patchText: patchTextOf(archive.files) })
     report.ok = true
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') throw error
-    report.ok = false
-    if (error instanceof AuditError) {
-      report.problem = error.code
-      report.reason = error.message
-    } else {
-      report.problem = 'unknown'
-      report.reason = error instanceof Error ? error.message : String(error)
-    }
+    fail(report, error)
   }
   const finished = buildReport(report)
   if (finished.ok && cacheKey !== '') cacheWrite(reportCache, cacheKey, structuredClone(finished), CACHE.reports, Date.now())
   return finished
+}
+
+/**
+ * Audit one spec: a published registry package, or a local directory.
+ * @param {string} spec - `name`, `name@version`, `@scope/name[@version]`, `file:./dir`, `link:../dir`, or a path.
+ * @param {{registry?: string, signal?: AbortSignal}} [options]
+ * @returns {Promise<object>} the fixed-shape report.
+ */
+export async function auditSpec (spec, options = {}) {
+  let plan
+  try {
+    plan = classifySpec(spec)
+  } catch (error) {
+    const report = emptyReport(spec)
+    fail(report, error)
+    return buildReport(report)
+  }
+  if (plan.kind === 'directory') return auditDirectory(spec, plan)
+  return await auditRegistry(spec, { name: plan.name, version: plan.version }, options)
 }
