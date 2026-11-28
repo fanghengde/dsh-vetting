@@ -2,6 +2,24 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-11-28
+
+### Added
+
+- **`install` block**: every successful report carries `install = { spec, registry, package, version, integrity, fingerprint }` — a copy-pasteable `name@version` plus the digest that pins it. `spec` is empty for local and GitHub sources (not installable from a registry), where `fingerprint` is the thing to match instead. The rendered report gained an `install` section, and `provenance` no longer repeats the integrity line.
+- **`compare` parameter**: `plugin_audit spec="pkg@new" compare="pkg@old"` audits both specs with the same rules and fills `diff` — `findingsAdded` / `findingsRemoved` (rule, severity, count), `hostsAdded` / `hostsRemoved`, `hooksAdded` / `hooksRemoved`, `filesAdded` / `filesRemoved` / `filesChanged`, `patchChanged`, `integrityChanged`. Scanned text files are compared by content sha256, everything else by size.
+- `src/diff.js` (`buildDiff`, `emptyDiff`, `diffIsEmpty`) and `test/diff.test.mjs`; `scripts/smoke.mjs` gained `--compare`.
+
+### Changed
+
+- Audits can keep a per-file index (`path -> sha256:…` for scanned files, `size:…` otherwise) without exposing it in the report; the index is collected only when a comparison asks for it, so plain audits keep the report cache.
+- Registry report caching is skipped when an index is requested (a cached report has no file index), while the packument cache still applies.
+- `auditSpec` is now a thin wrapper over `auditSource`; `auditWithCompare` is the entry point that can run a second audit.
+
+### Tests
+
+- 47 unit tests, still offline: diff unit cases (added/removed rules and hosts, hook transitions, file add/remove/change counts, patch and integrity flags) plus an end-to-end comparison of two temporary directories.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

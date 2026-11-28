@@ -8,6 +8,7 @@ import { classifySpec, readDirectorySource } from './source.js'
 import { walkTar } from './tar.js'
 import { collectHosts, dependencyFindings, buildScriptFindings, buildScriptsOf, hooksOf, hookFindings, manifestFindings, patchFindings, scanFiles, sortFindings } from './rules.js'
 import { buildReport, emptyReport } from './report.js'
+import { buildDiff } from './diff.js'
 
 /** Hard ceilings, kept in one place so the report can name them. */
 export const LIMITS = {
@@ -227,18 +228,26 @@ function unpackTar (compressed) {
  * Read a tar archive, fill the payload/scan fields and run every check.
  * @param {object} report - mutated in place.
  * @param {Buffer} tar - uncompressed tar bytes.
- * @param {{strip?: string}} [options] - extra leading segment to remove (GitHub archives).
+ * @param {{strip?: string, index?: Map<string, string>}} [options] - extra leading segment to remove (GitHub archives),
+ *   and an optional file index (`path -> sha256:…` for scanned files, `size:…` otherwise) used by version diffs.
  */
 function inspectArchive (report, tar, options = {}) {
   const seenPaths = new Set()
+  const index = options.index
   const archive = walkTar(tar, {
     maxBytes: LIMITS.unpackedBytes,
     maxEntries: LIMITS.entries,
     strip: options.strip ?? '',
-    onEntry: path => seenPaths.add(path),
+    onEntry: (path, size) => {
+      seenPaths.add(path)
+      if (index !== undefined) index.set(path, `size:${size}`)
+    },
     want: (path, size) => path === 'package.json' || (isTextFile(path) && size <= LIMITS.fileBytes)
   })
   const textFiles = archive.files.map(file => ({ path: file.path, text: file.data.toString('utf8') }))
+  if (index !== undefined) {
+    for (const file of archive.files) index.set(file.path, `sha256:${createHash('sha256').update(file.data).digest('hex')}`)
+  }
 
   report.payload.files = archive.entries
   report.payload.bytes = archive.totalBytes
@@ -271,10 +280,13 @@ function fail (report, error) {
  * @param {string} spec - the spec as the caller typed it.
  * @param {{path: string}} plan
  */
-function auditDirectory (spec, plan) {
+function auditDirectory (spec, plan, options = {}) {
   const report = emptyReport(spec)
   try {
     const source = readDirectorySource(plan.path)
+    if (options.index !== undefined) {
+      for (const file of source.files) options.index.set(file.path, `sha256:${file.hash}`)
+    }
     report.source = {
       kind: 'directory',
       path: source.root,
@@ -309,6 +321,7 @@ function auditDirectory (spec, plan) {
 /** Audit one published registry spec. */
 async function auditRegistry (spec, plan, options) {
   const report = emptyReport(spec)
+  const index = options.index
   let cacheKey = ''
   try {
     const registry = resolveRegistry(options.registry)
@@ -316,12 +329,14 @@ async function auditRegistry (spec, plan, options) {
     const { version, manifest } = selectVersion(packument, plan.version, plan.name)
     const integrity = asString(manifest.dist?.integrity)
     cacheKey = `${registry}|${plan.name}@${version}|${integrity}`
-    const cached = cacheRead(reportCache, cacheKey, Date.now())
-    if (cached !== undefined) {
-      const hit = structuredClone(cached)
-      hit.spec = spec
-      hit.scan.cached = true
-      return hit
+    if (index === undefined) {
+      const cached = cacheRead(reportCache, cacheKey, Date.now())
+      if (cached !== undefined) {
+        const hit = structuredClone(cached)
+        hit.spec = spec
+        hit.scan.cached = true
+        return hit
+      }
     }
     if (packument.__abbreviated === true) {
       report.limits.push('packument-too-large: maintainers/published unavailable (abbreviated metadata)')
@@ -352,14 +367,16 @@ async function auditRegistry (spec, plan, options) {
       else if (mismatch !== '') throw new AuditError('integrity-mismatch', `${plan.name}@${version} tarball ${mismatch}`)
     }
 
-    const pkg = inspectArchive(report, unpackTar(compressed))
+    const pkg = inspectArchive(report, unpackTar(compressed), { index })
     report.provenance.maintainers = maintainersOf(packument, pkg)
     report.ok = true
   } catch (error) {
     fail(report, error)
   }
   const finished = buildReport(report)
-  if (finished.ok && cacheKey !== '') cacheWrite(reportCache, cacheKey, structuredClone(finished), CACHE.reports, Date.now())
+  if (finished.ok && cacheKey !== '' && index === undefined) {
+    cacheWrite(reportCache, cacheKey, structuredClone(finished), CACHE.reports, Date.now())
+  }
   return finished
 }
 
@@ -386,7 +403,7 @@ async function auditGithub (spec, plan, options) {
       bytes: compressed.length
     }
     report.limits.push(`non-registry-source: github commit ${sha}; fingerprint is the sha256 of the downloaded archive`)
-    const pkg = inspectArchive(report, unpackTar(compressed), { strip: `${plan.repo}-${sha}/` })
+    const pkg = inspectArchive(report, unpackTar(compressed), { strip: `${plan.repo}-${sha}/`, index: options.index })
     report.source.files = report.payload.files
     report.provenance.repository = `https://github.com/${label}`
     report.provenance.maintainers = maintainersOf({}, pkg)
@@ -398,21 +415,52 @@ async function auditGithub (spec, plan, options) {
 }
 
 /**
+ * Audit one spec and keep the file index, so a comparison can tell added,
+ * removed and modified files apart.
+ * @param {string} spec
+ * @param {{registry?: string, signal?: AbortSignal}} [options]
+ * @returns {Promise<{report: object, index: Map<string, string>}>}
+ */
+async function auditSource (spec, options = {}) {
+  const index = new Map()
+  let report
+  try {
+    const plan = classifySpec(spec)
+    if (plan.kind === 'directory') report = auditDirectory(spec, plan, { index })
+    else if (plan.kind === 'github') report = await auditGithub(spec, plan, { ...options, index })
+    else report = await auditRegistry(spec, { name: plan.name, version: plan.version }, { ...options, index })
+  } catch (error) {
+    report = emptyReport(spec)
+    fail(report, error)
+    report = buildReport(report)
+  }
+  return { report, index }
+}
+
+/**
  * Audit one spec: a published registry package, a local directory or a GitHub repository.
  * @param {string} spec - `name`, `name@version`, `@scope/name[@version]`, `file:./dir`, `link:../dir`, a path, or `github:user/repo[#ref]`.
  * @param {{registry?: string, signal?: AbortSignal}} [options]
  * @returns {Promise<object>} the fixed-shape report.
  */
 export async function auditSpec (spec, options = {}) {
-  let plan
-  try {
-    plan = classifySpec(spec)
-  } catch (error) {
-    const report = emptyReport(spec)
-    fail(report, error)
-    return buildReport(report)
-  }
-  if (plan.kind === 'directory') return auditDirectory(spec, plan)
-  if (plan.kind === 'github') return await auditGithub(spec, plan, options)
-  return await auditRegistry(spec, { name: plan.name, version: plan.version }, options)
+  return (await auditSource(spec, options)).report
+}
+
+/**
+ * Audit `spec` and, when `compare` is given, also audit that other spec and diff
+ * the two. Both sides share the same checks, so "new high finding" means a real
+ * new hit rather than a different scanner.
+ * @param {string} spec - the newer side.
+ * @param {{compare?: string, registry?: string, signal?: AbortSignal}} [options]
+ * @returns {Promise<object>} the newer report, with `diff` filled when both audits completed.
+ */
+export async function auditWithCompare (spec, options = {}) {
+  const compare = typeof options.compare === 'string' && options.compare.trim() !== '' ? options.compare.trim() : ''
+  const newer = await auditSource(spec, options)
+  if (compare === '') return newer.report
+  const older = await auditSource(compare, options)
+  if (older.report.ok && newer.report.ok) newer.report.diff = buildDiff(older, newer)
+  else newer.report.limits.push(`compare-skipped: ${compare} audit did not complete`)
+  return newer.report
 }

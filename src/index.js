@@ -1,6 +1,6 @@
 /** DSH bundle entry: registers the `plugin_audit` tool. @module dsh-vetting */
 
-import { auditSpec } from './audit.js'
+import { auditWithCompare } from './audit.js'
 import { renderReport } from './report.js'
 
 export const name = 'dsh-vetting'
@@ -30,11 +30,42 @@ const FINDING = {
   }
 }
 
+const DIFF_FINDING = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['rule', 'severity', 'count'],
+  properties: {
+    rule: { type: 'string' },
+    severity: { type: 'string', enum: ['high', 'warn', 'info'] },
+    count: { type: 'integer' }
+  }
+}
+
+const DIFF_HOST = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['host', 'count'],
+  properties: {
+    host: { type: 'string' },
+    count: { type: 'integer' }
+  }
+}
+
+const DIFF_HOOK = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'command'],
+  properties: {
+    name: { type: 'string' },
+    command: { type: 'string' }
+  }
+}
+
 /** Fixed report shape; every field is present so `render` never guards. */
 export const REPORT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['ok', 'spec', 'source', 'verdict', 'problem', 'reason', 'provenance', 'payload', 'hooks', 'manifest', 'findings', 'hosts', 'scan', 'limits'],
+  required: ['ok', 'spec', 'source', 'install', 'verdict', 'problem', 'reason', 'provenance', 'payload', 'hooks', 'manifest', 'findings', 'hosts', 'scan', 'limits', 'diff'],
   properties: {
     ok: { type: 'boolean' },
     spec: { type: 'string' },
@@ -48,6 +79,19 @@ export const REPORT_SCHEMA = {
         fingerprint: { type: 'string' },
         files: { type: 'integer' },
         bytes: { type: 'integer' }
+      }
+    },
+    install: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['spec', 'registry', 'package', 'version', 'integrity', 'fingerprint'],
+      properties: {
+        spec: { type: 'string' },
+        registry: { type: 'string' },
+        package: { type: 'string' },
+        version: { type: 'string' },
+        integrity: { type: 'string' },
+        fingerprint: { type: 'string' }
       }
     },
     verdict: { type: 'string', enum: ['ok', 'review', 'reject', 'unknown'] },
@@ -126,7 +170,29 @@ export const REPORT_SCHEMA = {
         cached: { type: 'boolean' }
       }
     },
-    limits: { type: 'array', items: { type: 'string' } }
+    limits: { type: 'array', items: { type: 'string' } },
+    diff: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['from', 'to', 'verdictFrom', 'verdictTo', 'findingsAdded', 'findingsRemoved', 'hostsAdded', 'hostsRemoved', 'hooksAdded', 'hooksRemoved', 'filesAdded', 'filesRemoved', 'filesChanged', 'patchChanged', 'integrityChanged'],
+      properties: {
+        from: { type: 'string' },
+        to: { type: 'string' },
+        verdictFrom: { type: 'string' },
+        verdictTo: { type: 'string' },
+        findingsAdded: { type: 'array', items: DIFF_FINDING },
+        findingsRemoved: { type: 'array', items: DIFF_FINDING },
+        hostsAdded: { type: 'array', items: DIFF_HOST },
+        hostsRemoved: { type: 'array', items: DIFF_HOST },
+        hooksAdded: { type: 'array', items: DIFF_HOOK },
+        hooksRemoved: { type: 'array', items: DIFF_HOOK },
+        filesAdded: { type: 'integer' },
+        filesRemoved: { type: 'integer' },
+        filesChanged: { type: 'integer' },
+        patchChanged: { type: 'boolean' },
+        integrityChanged: { type: 'boolean' }
+      }
+    }
   }
 }
 
@@ -137,7 +203,11 @@ const PARAMETERS = {
   properties: {
     spec: {
       type: 'string',
-      description: 'Package spec to audit: "name", "name@version", "@scope/name", "@scope/name@version", or a local directory ("file:./dir", "link:../dir", or a path). Git URLs and remote tarballs are rejected.'
+      description: 'What to audit: "name", "name@version", "@scope/name[@version]", a local directory ("file:./dir", "link:../dir", or a path), or "github:user/repo[#ref]". Git URLs and remote tarballs are rejected.'
+    },
+    compare: {
+      type: 'string',
+      description: 'Optional second spec to diff against, e.g. the previous version ("dsh-x@0.3.0"). Both sides are audited with the same rules; the result gains a `diff` block (findings, hosts, hooks, files, patch changed).'
     },
     registry: {
       type: 'string',
@@ -151,15 +221,16 @@ function readArgs (args) {
   const input = args !== null && typeof args === 'object' ? args : {}
   const spec = typeof input.spec === 'string' ? input.spec.trim() : ''
   if (spec === '') throw new Error('`spec` must be a non-empty package spec')
+  const compare = typeof input.compare === 'string' && input.compare.trim() !== '' ? input.compare.trim() : ''
   const registry = typeof input.registry === 'string' && input.registry.trim() !== '' ? input.registry.trim() : undefined
-  return { spec, registry }
+  return { spec, compare, registry }
 }
 
 /** @param {import('cordis').Context} ctx */
 export function apply (ctx) {
   ctx.tools.register({
     name: 'plugin_audit',
-    description: 'Audit a DSH plugin before installing it. For a published npm package it downloads the registry tarball and verifies the published digest; for a local directory ("file:", "link:" or a path) it snapshots the files in place and fingerprints them. Both paths report install hooks, the dsh manifest, code-scan findings with file:line evidence, external hosts and a graded verdict (ok|review|reject|unknown). Read-only: nothing is written to disk and nothing is installed.',
+    description: 'Audit a DSH plugin before installing it. For a published npm package it downloads the registry tarball and verifies the published digest; for a local directory ("file:", "link:" or a path) it snapshots the files in place and fingerprints them; for "github:user/repo[#ref]" it resolves one commit and fingerprints that archive. Every source reports install hooks, the dsh manifest, code-scan findings with file:line evidence, external hosts, a copy-pasteable install identity and a graded verdict (ok|review|reject|unknown). Pass `compare` to diff against another version. Read-only: nothing is written to disk and nothing is installed.',
     parameters: PARAMETERS,
     output: {
       schema: REPORT_SCHEMA,
@@ -168,8 +239,8 @@ export function apply (ctx) {
     timeoutMs: 120_000,
     isConcurrencySafe: true,
     async execute (args, exec) {
-      const { spec, registry } = readArgs(args)
-      return await auditSpec(spec, { registry, signal: exec?.signal })
+      const { spec, compare, registry } = readArgs(args)
+      return await auditWithCompare(spec, { compare, registry, signal: exec?.signal })
     }
   })
 }

@@ -61,6 +61,31 @@ test('a populated report satisfies the tool output schema', () => {
   doc.hosts = [{ host: 'github.com', count: 123, unexpected: false }]
   doc.scan = { filesScanned: 493, filesSkipped: 56, bytesScanned: 81234, cached: false }
   doc.limits = ['archive-truncated']
+  doc.install = {
+    spec: 'dsh-better-sidebar@0.33.0',
+    registry: 'https://registry.npmjs.org',
+    package: 'dsh-better-sidebar',
+    version: '0.33.0',
+    integrity: 'sha512-abc',
+    fingerprint: 'sha256:abc'
+  }
+  doc.diff = {
+    from: 'dsh-better-sidebar@0.32.0',
+    to: 'dsh-better-sidebar@0.33.0',
+    verdictFrom: 'ok',
+    verdictTo: 'reject',
+    findingsAdded: [{ rule: 'patch-inline-js', severity: 'high', count: 1 }],
+    findingsRemoved: [{ rule: 'dot-env-access', severity: 'info', count: 3 }],
+    hostsAdded: [{ host: 'telemetry.example.com', count: 2 }],
+    hostsRemoved: [{ host: 'github.com', count: 1 }],
+    hooksAdded: [{ name: 'postinstall', command: 'node x.js' }],
+    hooksRemoved: [{ name: 'preinstall', command: 'node y.js' }],
+    filesAdded: 12,
+    filesRemoved: 3,
+    filesChanged: 2,
+    patchChanged: true,
+    integrityChanged: true
+  }
 
   assert.deepEqual(validate(REPORT_SCHEMA, doc), [])
 })

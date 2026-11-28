@@ -1,11 +1,14 @@
 /** Report assembly and text rendering. @module dsh-vetting/report */
 
+import { emptyDiff } from './diff.js'
+
 /** The fixed report shape: every field always exists, unknown values stay empty. */
 export function emptyReport (spec) {
   return {
     ok: false,
     spec: typeof spec === 'string' ? spec : '',
     source: { kind: '', path: '', fingerprint: '', files: 0, bytes: 0 },
+    install: { spec: '', registry: '', package: '', version: '', integrity: '', fingerprint: '' },
     verdict: 'unknown',
     problem: '',
     reason: '',
@@ -26,7 +29,26 @@ export function emptyReport (spec) {
     findings: [],
     hosts: [],
     scan: { filesScanned: 0, filesSkipped: 0, bytesScanned: 0, cached: false },
-    limits: []
+    limits: [],
+    diff: emptyDiff()
+  }
+}
+
+/**
+ * The copy-pasteable install identity: one `name@version` plus the digest that
+ * pins it. Empty `spec` means "there is nothing to install from the registry".
+ */
+export function installOf (report) {
+  const registry = report.source.kind === 'registry' ? report.source.path : ''
+  const name = report.provenance.name
+  const version = report.provenance.version
+  return {
+    spec: report.ok && registry !== '' && name !== '' && version !== '' ? `${name}@${version}` : '',
+    registry,
+    package: name,
+    version,
+    integrity: report.provenance.integrity,
+    fingerprint: report.source.fingerprint
   }
 }
 
@@ -42,6 +64,7 @@ export function verdictOf (report) {
 /** Finalize a partially filled report: compute the verdict and return it. */
 export function buildReport (report) {
   report.verdict = verdictOf(report)
+  report.install = installOf(report)
   return report
 }
 
@@ -77,8 +100,17 @@ export function renderReport (report) {
   if (report.source.kind !== '') {
     lines.push(`source: ${report.source.kind}${report.source.path === '' ? '' : ` ${report.source.path}`}`)
     if (report.source.fingerprint !== '') lines.push(`  fingerprint: ${report.source.fingerprint}`)
-    lines.push('')
   }
+
+  const install = report.install
+  lines.push('install')
+  lines.push(`  spec:        ${install.spec === '' ? '-' : install.spec}`)
+  if (install.registry !== '') lines.push(`  registry:    ${install.registry}`)
+  if (install.integrity !== '') lines.push(`  integrity:   ${install.integrity}`)
+  if (install.registry === '' && install.fingerprint !== '') {
+    lines.push('  note:        not installable from a registry; match source.fingerprint instead')
+  }
+  lines.push('')
 
   const provenance = report.provenance
   lines.push('provenance')
@@ -86,7 +118,6 @@ export function renderReport (report) {
   lines.push(`  published:   ${provenance.published === '' ? '-' : provenance.published}`)
   lines.push(`  repository:  ${provenance.repository === '' ? '-' : provenance.repository}`)
   lines.push(`  license:     ${provenance.license === '' ? '-' : provenance.license}`)
-  if (provenance.integrity !== '') lines.push(`  integrity:   ${provenance.integrity}`)
   lines.push(`  deps:        ${provenance.dependencies} (peer ${provenance.peerDependencies})`)
   lines.push('')
 
@@ -128,6 +159,21 @@ export function renderReport (report) {
     lines.push('  none')
   } else {
     for (const host of report.hosts) lines.push(`  ${host.host} x${host.count}${host.unexpected ? '  (unexpected)' : ''}`)
+  }
+
+  if (report.diff.from !== '') {
+    lines.push('')
+    lines.push(`compare  ${report.diff.from}  ->  ${report.diff.to}`)
+    lines.push(`  verdict:  ${report.diff.verdictFrom} -> ${report.diff.verdictTo}`)
+    for (const entry of report.diff.findingsAdded) lines.push(`  + [${entry.severity}] ${entry.rule} x${entry.count}`)
+    for (const entry of report.diff.findingsRemoved) lines.push(`  - [${entry.severity}] ${entry.rule} x${entry.count}`)
+    for (const entry of report.diff.hostsAdded) lines.push(`  + host ${entry.host} x${entry.count}`)
+    for (const entry of report.diff.hostsRemoved) lines.push(`  - host ${entry.host} x${entry.count}`)
+    for (const entry of report.diff.hooksAdded) lines.push(`  + hook ${entry.name}: ${entry.command}`)
+    for (const entry of report.diff.hooksRemoved) lines.push(`  - hook ${entry.name}: ${entry.command}`)
+    lines.push(`  files:    +${report.diff.filesAdded} -${report.diff.filesRemoved} ~${report.diff.filesChanged}`)
+    if (report.diff.patchChanged) lines.push('  patch:    changed')
+    if (report.diff.integrityChanged) lines.push('  integrity: changed')
   }
 
   if (report.limits.length > 0) {

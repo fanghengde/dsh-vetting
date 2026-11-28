@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Plugin vetting",
-    "description": "Inspects a published plugin tarball, a local plugin directory or a GitHub repository pinned to a commit and returns a graded verdict with file:line evidence before you install it.",
+    "description": "Inspects a published plugin tarball, a local plugin directory or a GitHub repository pinned to a commit and returns a graded verdict with file:line evidence, a copy-pasteable install identity and an optional version diff before you install it.",
     "detail": "docs/DETAIL.md"
   }
 }
