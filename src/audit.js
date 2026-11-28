@@ -6,7 +6,7 @@ import { AuditError, fetchPackument, fetchTarball, resolveRegistry, retargetTarb
 import { fetchGitHubTarball, resolveCommit } from './github.js'
 import { classifySpec, readDirectorySource } from './source.js'
 import { walkTar } from './tar.js'
-import { isCodeFile, indexToken } from './files.js'
+import { fileToken, isCodeFile } from './files.js'
 import { collectHosts, dependencyFindings, buildScriptFindings, buildScriptsOf, hooksOf, hookFindings, manifestFindings, patchFindings, scanFiles, sortFindings } from './rules.js'
 import { buildReport, emptyReport } from './report.js'
 import { buildDiff } from './diff.js'
@@ -214,11 +214,23 @@ function unpackTar (compressed) {
 }
 
 /**
+ * Record one archive entry in the version-diff index. Exported so tests apply the
+ * same token decision the audit applies, including the entry cap.
+ * @param {Map<string, string>|undefined} [index]
+ * @param {string} path
+ * @param {number} size
+ * @param {Uint8Array} data
+ */
+export function recordEntry (index, path, size, data) {
+  if (index !== undefined && index.size < LIMITS.entries) index.set(path, fileToken(data, size))
+}
+
+/**
  * Read a tar archive, fill the payload/scan fields and run every check.
  * @param {object} report - mutated in place.
  * @param {Buffer} tar - uncompressed tar bytes.
  * @param {{strip?: string, index?: Map<string, string>}} [options] - extra leading segment to remove (GitHub archives),
- *   and an optional file index (`path -> sha256:…` for textual files, `size:…` otherwise) used by version diffs.
+ *   and an optional file index (`path -> sha256:…`) used by version diffs.
  */
 function inspectArchive (report, tar, options = {}) {
   const seenPaths = new Set()
@@ -229,7 +241,7 @@ function inspectArchive (report, tar, options = {}) {
     strip: options.strip ?? '',
     onEntry: (path, size, data) => {
       seenPaths.add(path)
-      if (index !== undefined) index.set(path, indexToken(data, size))
+      recordEntry(index, path, size, data)
     },
     want: (path, size) => path === 'package.json' || (isCodeFile(path) && size <= LIMITS.fileBytes)
   })

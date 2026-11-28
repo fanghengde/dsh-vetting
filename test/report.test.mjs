@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { emptyDiff } from '../src/diff.js'
 import { buildReport, emptyReport, renderReport, verdictOf } from '../src/report.js'
 
 function report (mutate) {
@@ -55,3 +56,17 @@ test('cached reports say so on the risk line', () => {
   const text = renderReport(report(doc => { doc.scan.cached = true }))
   assert.match(text, /payload 0 files, 0 B \(cached\)/)
 })
+
+test('a diff renders changed paths and truncates the list', () => {
+  const doc = report(d => {
+    d.diff = { ...emptyDiff(), from: 'registry:pkg@0.9.0', to: 'registry:pkg@1.0.0' }
+    d.diff.filesChanged = { count: 12, paths: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] }
+    d.diff.filesAdded = { count: 1, paths: ['new.js'] }
+  })
+  const text = renderReport(doc)
+  assert.match(text, /compare {2}registry:pkg@0\.9\.0 {2}-> {2}registry:pkg@1\.0\.0/)
+  assert.match(text, /files: {4}\+1 -0 ~12/)
+  assert.match(text, / {2}added: {4}new\.js\n/)
+  assert.match(text, /changed: {2}a, b, c, d, e, f, g, h, i, j \(\+2 more\)/)
+})
+

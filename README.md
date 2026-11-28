@@ -128,7 +128,7 @@ compare  github:me/my-plugin@1.2.0  ->  directory:me/my-plugin@1.3.0
 
 The diff covers findings added and removed (by rule, with severity and count), hosts added and removed, hooks added and removed, files added / removed / changed — with the changed paths listed, ten per bucket — plus `patchChanged` and `integrityChanged`. Both sides are labelled with their source kind, so `github:` and `directory:` never look like the same kind of evidence.
 
-Files are compared by content on both sides: text is hashed as UTF-8 with CRLF folded to LF (so a Windows checkout and the published tarball compare equal, and a one-line prose edit is visible even at unchanged size); anything that is not text falls back to its byte size in the archive, so a binary that changes without changing size is not detected — the one blind spot the format forces on us. An upgrade that gains a high finding, a new host or a new install hook is exactly what should stop an install; the reverse (findings vanishing without a file change) points at scanner precision, not at the package.
+Files are compared by content on both sides. Text is hashed as UTF-8 with CRLF folded to LF, so a Windows checkout and the published tarball compare equal and a one-line prose edit is visible even at unchanged size; anything else is hashed as raw bytes, so a binary that changes without changing size is still caught. Text is recognised from the bytes (UTF-8 decodable, no NUL, at most 2 MB) rather than from the extension, and files above that cap fall back to byte hashing without the CRLF fold. An upgrade that gains a high finding, a new host or a new install hook is exactly what should stop an install; the reverse (findings vanishing without a file change) points at scanner precision, not at the package.
 
 ## Local directories and GitHub
 
@@ -167,7 +167,7 @@ An npm release (`dsh plugin --profile desktop add dsh-vetting`) is prepared in `
 
 ```powershell
 node scripts/smoke.mjs --dir .        # expect REVIEW with no high findings
-npm test                              # 55 unit tests, offline
+npm test                              # 59 unit tests, offline
 ```
 
 ## 中文速览

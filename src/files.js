@@ -52,14 +52,16 @@ export function textToken (data) {
 }
 
 /**
- * The token one file contributes to a version diff. Text is compared by content
- * hash on both sides; binary falls back to its size, because a tarball header
- * exposes no content digest without hashing the file.
- * @param {Uint8Array|undefined} data - file bytes when the audit kept them.
- * @param {number} size - byte length from the header, used when data is absent.
+ * The token one file contributes to a version diff, decided by content so a
+ * directory snapshot and a published archive agree byte for byte: text is hashed
+ * with CRLF folded to LF (a checkout and a tarball must compare equal), and any
+ * other content is hashed as raw bytes. Only when the bytes are unavailable does
+ * it fall back to the header size.
+ * @param {Uint8Array|undefined} data - the file's bytes.
+ * @param {number} [size] - header byte length, the fallback when data is absent.
  */
-export function indexToken (data, size) {
-  const bytes = data?.length ?? 0
+export function fileToken (data, size) {
+  if (!(data instanceof Uint8Array) || data.length === 0) return `size:${size ?? 0}`
   if (isTextual(data)) return textToken(data)
-  return `size:${size ?? bytes}`
+  return `sha256:${createHash('sha256').update(data).digest('hex')}`
 }

@@ -4,9 +4,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-import { auditWithCompare } from '../src/audit.js'
+import { gunzipSync } from 'node:zlib'
+
+import { auditWithCompare, recordEntry } from '../src/audit.js'
 import { buildDiff, diffIsEmpty, emptyDiff } from '../src/diff.js'
 import { emptyReport } from '../src/report.js'
+import { readDirectorySource } from '../src/source.js'
+import { walkTar } from '../src/tar.js'
+import { makeTarball } from './helpers.mjs'
 
 /** Build a report with just the fields a diff reads. */
 function reportOf ({ name, version, verdict = 'ok', findings = [], hosts = [], hooks = [], patch = '', integrity = '' }) {
@@ -162,7 +167,7 @@ test('an unchanged binary file is never reported as changed', async () => {
   }
 })
 
-test('a binary file edited at the same size stays invisible (documented limit)', async () => {
+test('a binary file edited at the same size is reported', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'dsh-vetting-binary-'))
   try {
     const older = path.join(root, 'older')
@@ -174,7 +179,61 @@ test('a binary file edited at the same size stays invisible (documented limit)',
       writeFileSync(path.join(dir, 'blob.bin'), Buffer.from([0x00, 0x10, byte]))
     }
     const report = await auditWithCompare(newer, { compare: older })
-    assert.equal(report.diff.filesChanged.count, 0)
+    assert.deepEqual(report.diff.filesChanged.paths, ['blob.bin'])
+  } finally {
+    removeTree(root, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A directory snapshot compared with a published archive, which is the pairing the
+ * token scheme exists for: the archive keeps bytes only for the files it scans, so
+ * an index built from `want()` alone reports every prose and binary file as changed.
+ */
+test('comparing a directory with an archive reports only what really changed', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-vetting-crosskind-'))
+  try {
+    const workspace = path.join(root, 'workspace')
+    mkdirSync(workspace)
+    const manifest = JSON.stringify({ name: 'demo', version: '0.2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } })
+    const patch = '- insert:\n    - id: demo\n'
+    const license = 'MIT\n'
+    const readme = '# demo\nA\n'
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03, 0x00])
+    const files = {
+      'package.json': manifest,
+      'cordis.patch.yml': patch,
+      'LICENSE': license,
+      'README.md': readme,
+      'icon.png': png,
+      'index.js': 'export const value = 1\n'
+    }
+    for (const [name, bytes] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(workspace, name)), { recursive: true })
+      writeFileSync(path.join(workspace, name), bytes)
+    }
+
+    const archive = makeTarball(files)
+    const asSnapshot = readDirectorySource(workspace)
+    const directoryIndex = new Map(asSnapshot.files.map(file => [file.path, file.token]))
+    const indexOf = tarball => {
+      const index = new Map()
+      walkTar(gunzipSync(tarball), { strip: 'package/', onEntry: (name, size, data) => recordEntry(index, name, size, data) })
+      return index
+    }
+    const archiveIndex = indexOf(archive)
+
+    const older = { report: { ...emptyReport(), source: { kind: 'registry', path: 'https://registry.npmjs.org' } }, index: archiveIndex }
+    const newer = { report: { ...emptyReport(), source: { kind: 'directory', path: workspace } }, index: directoryIndex }
+    const identical = buildDiff(older, newer)
+    assert.equal(identical.filesAdded.count, 0)
+    assert.equal(identical.filesRemoved.count, 0)
+    assert.deepEqual(identical.filesChanged, { count: 0, paths: [] })
+
+    // Same archive, one prose byte different and the same length.
+    const edited = { ...files, 'README.md': '# demo\nB\n' }
+    const moved = buildDiff({ ...older, index: indexOf(makeTarball(edited)) }, newer)
+    assert.deepEqual(moved.filesChanged.paths, ['README.md'])
   } finally {
     removeTree(root, { recursive: true, force: true })
   }

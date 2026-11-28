@@ -6,7 +6,7 @@ import path from 'node:path'
 
 import { AuditError, parseSpec } from './registry.js'
 import { parseGitHubSpec } from './github.js'
-import { isCodeFile, isTextual, textToken } from './files.js'
+import { fileToken, isCodeFile, isTextual } from './files.js'
 
 /**
  * Ceilings for a local snapshot. They mirror the tarball limits so a directory
@@ -147,7 +147,7 @@ export function readDirectorySource (rootPath) {
         size: data.length,
         hash: createHash('sha256').update(data).digest('hex'),
         textual,
-        token: textual ? textToken(data) : `size:${data.length}`,
+        token: fileToken(data, data.length),
         text: isCodeFile(archivePath) && data.length <= LOCAL_LIMITS.fileBytes
           ? data.toString('utf8')
           : undefined

@@ -60,7 +60,7 @@ node scripts/smoke.mjs dsh-better-sidebar@0.33.0 --compare dsh-better-sidebar@0.
   ```
   差异覆盖：按规则聚合的 `findingsAdded` / `findingsRemoved`（带 severity 与 count）、`hostsAdded` / `hostsRemoved`、`hooksAdded` / `hooksRemoved`、`filesAdded` / `filesRemoved` / `filesChanged`、`patchChanged`、`integrityChanged`；每类最多列 10 条，按严重度排序；文件的三个桶各带 `count` 与 `paths`（10 条路径 + 超出部分只进计数）。
   两侧的标签带来源类型（`registry:` / `directory:` / `github:`），避免把两种证据混为一谈。
-  文件级差异的口径（0.7.0 修）：**文本按内容比，二进制按大小比**。文本的判定是内容（UTF-8 可解码、无 NUL、≤2MB），不是扩展名；哈希前把 CRLF 折成 LF，因此 Windows 检出的工作副本与发布归档里同一份文本相等，同尺寸的正文改动也能被抓到。二进制在 tar 头里没有内容摘要，只能按 `size` 比——**同尺寸的二进制改动看不见**，这是格式带来的已知盲区（`docs/DETAIL.md` 与 README 都写明了）。
+  文件级差异的口径（0.7.0 修）：**两侧都按内容比**。文本的判定是内容（UTF-8 可解码、无 NUL、≤2MB），不是扩展名；文本在哈希前把 CRLF 折成 LF，因此 Windows 检出的工作副本与发布归档里同一份文本相等，同尺寸的正文改动也能被抓到；非文本按原始字节的 sha256 比，所以同尺寸的二进制改动同样可见（归档侧本来就已经把每个 entry 的字节交给了索引）。超过 2MB 的文件走原始字节路径、无折行，这是唯一的口径差异。索引最多记 2000 个文件（与扫描的保留文件上限一致），超过上限的包两侧只比这 2000 个，比较结果按上限内的子集给出。
   两侧都审计成功才产生 `diff`；任一侧失败则 `limits` 写 `compare-skipped: <spec> audit did not complete`，`diff` 保持空块（固定形状不破）。带 `compare` 的审计不读写报告缓存（要建两份文件索引），packument 缓存仍生效。
 
 ## 信任层：钉住你审的那一份
@@ -113,7 +113,7 @@ packument 与报告都做进程内缓存（DSH 宿主是长驻进程，重复审
 ## 测试
 
 ```powershell
-npm test        # node --test test/，55 个用例，断网可跑
+npm test        # node --test test/，59 个用例，断网可跑
 ```
 
 用例用自建 ustar 写入器在内存里造 tarball，用 `mkdtemp` 造临时目录，覆盖 tar 解析（前缀剥离、目录跳过、超限截断）、各规则的命中与不命中（含“自家 API key 不算外泄”“注释里的 eval 不算”）、本地源的 spec 归类/跳过规则/指纹稳定性与敏感性/超限文件/符号链接/证据路径、GitHub spec 解析与 API/codeload URL 拼接、版本 diff（新增/消失的规则、hosts、hooks、文件增删改、patch/integrity 变化，以及两个目录的端到端对比）、报告三档判定与文本渲染、输出 schema 的形状一致性。回归基线仍以真实包为准（见下节），两者互补：单测防行为漂移，回归防规则与世界脱节。
@@ -177,8 +177,8 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 | `billion-context@0.1.216` | 不因体量失败 | REVIEW，`raw-socket` warn ×1（46MB packument 在 64MB 上限内，未触发 corgi 回退） |
 | `file:./`（本仓库自扫） | REVIEW，0 high | `source.kind = directory`、`source.fingerprint` 稳定；仅 `raw-socket` warn ×1（`src/rules.js` 的 pattern 字符串）+ 4 条 info；hooks `none`、bundle `true` |
 | `github:fanghengde/dsh-vetting` | 与本仓库自扫同源、REVIEW / 0 high | `source: github fanghengde/dsh-vetting#<sha>`、`fingerprint` 为归档 sha256；finding 与目录自扫一致（证明归档与工作树同源） |
-| `dsh-better-sidebar@0.33.0` compare `@0.32.0` | 两版都是 REJECT，差异以文件为主 | `files: +13 -4 ~118`、`integrity: changed`、findings/hosts/hooks 无变化（两版都有同一处 `!!js`） |
-| `file:.` compare `github:fanghengde/dsh-vetting#v0.5.0` | 跨来源（目录 vs 归档）且与 `git diff` 一致 | `files: +4 -0 ~13`，`added` 恰为 `src/diff.js`、`src/files.js`、`test/diff.test.mjs`、`test/files.test.mjs`，`changed` 13 个与 `git diff --name-only v0.5.0` 逐一对上（0.7.0 前这里会多报 `icon.svg`/`LICENSE`/`.gitignore`/`.gitattributes`/`docs/HANDOFF.md`） |
+| `dsh-better-sidebar@0.33.0` compare `@0.32.0` | 两版都是 REJECT，差异以文件为主 | `files: +13 -4 ~120`、`integrity: changed`、findings/hosts/hooks 无变化（两版都有同一处 `!!js`）；0.7.0 后 `~120`（原 `~118`）是多抓到的 `.md`/`.d.ts` 同尺寸正文改动 |
+| `file:.` compare `github:fanghengde/dsh-vetting#v0.5.0` | 跨来源（目录 vs 归档）且与 `git diff` 一致 | `files: +4 -0 ~14`；`added` 为 `src/diff.js`、`src/files.js`、`test/diff.test.mjs`、`test/files.test.mjs`，`changed` 14 个，两者并集 18 与 `git diff --name-only v0.5.0` 逐一对上（0.7.0 前这里会多报 `icon.svg`/`LICENSE`/`.gitignore`/`.gitattributes`/`docs/HANDOFF.md`） |
 | `dsh-plugin-does-not-exist-xyz` | UNKNOWN，不抛异常 | `problem: not-found (… HTTP 404)` |
 
 ## 边界
@@ -189,7 +189,7 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 - 硬上限：tarball 40MB（压缩）、解压总量 96MB、单文件 2MB、最多 2000 个保留文件、packument 64MB；本地目录同样 2000 文件 / 96MB；触顶写入 `limits` 而不是抛错。
 - packument 超过 64MB 时自动回退到 npm 的 corgi 文档（`application/vnd.npm.install-v1+json`）：仍能定位版本与 tarball，但 `maintainers` / `published` 为空，并在 `limits` 里注明 `packument-too-large`——降级要可见，不能静默。
 - 缓存只活在这个进程里（TTL 5 分钟、条目数封顶），不写盘；进程退出即消失。
-- 版本 diff 只比“两次审计各自看到的东西”：文本（按内容判定，不靠扩展名）按 UTF-8 解码后折 CRLF 为 LF 再算 sha256，二进制只能按 tar 头里的 `size` 比——所以二进制资源同尺寸改动看不见；Windows 与 tar 里的路径分隔符已统一成 `/`，同一文件不会因为分隔符不同被算成增删。文本折行是为了让 Windows 检出的工作副本与发布归档直接可比。
+- 版本 diff 只比“两次审计各自看到的东西”：文本（按内容判定，不靠扩展名）按 UTF-8 解码后折 CRLF 为 LF 再算 sha256，其余按原始字节 sha256——文本折行是为了让 Windows 检出的工作副本与发布归档直接可比，超过 2MB 的文件不做折行。Windows 与 tar 里的路径分隔符已统一成 `/`，同一文件不会因为分隔符不同被算成增删；文件索引与扫描一样封顶 2000 个文件，超出上限的包只比前 2000 个，两侧口径一致。
 - `compare` 的两侧各自走完整审计，任一侧失败即跳过 diff（`limits` 写 `compare-skipped`）；同一包的两次审计共享同一个 packument 缓存，但 tarball 各下一次。
 
 ## 与 `scripts/dsh-plugin-audit.ps1` 的差异
@@ -211,7 +211,7 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 
 - 包名 `dsh-vetting`（MIT，GitHub `fanghengde/dsh-vetting`）。发布现状：**GitHub 已发布**（`dsh plugin --profile desktop add github:fanghengde/dsh-vetting` 实测可装）；**npm 待账号**，代码与 `publishConfig` 已就绪。
 - `publishConfig.registry` 固定 `https://registry.npmjs.org/`——本机 npm 默认走 `registry.npmmirror.com` 镜像，只适合安装，发布必须打到源站。
-- 发布前检查：`npm test`（55 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
+- 发布前检查：`npm test`（59 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
 - 版本策略：`0.x` 阶段 minor 进位表示规则或输出契约变化（新增字段、改 verdict 语义），patch 只修 bug；`schema` 变化（`REPORT_SCHEMA`）必须走 minor，并有 `test/schema.test.mjs` 兜底。
 - 本地开发：`dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline`，改完**重启 DSH** 才生效。
 

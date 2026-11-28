@@ -6,19 +6,24 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ### Added
 
-- **Cross-source comparisons**: `compare` works between any two sources, so a working copy can be diffed against a published tag — e.g. `plugin_audit spec="file:." compare="github:me/repo#v1.2.0"`. Each side is labelled with its source kind (`registry:`, `directory:`, `github:`).
 - **Changed file paths**: `filesAdded` / `filesRemoved` / `filesChanged` became `{ count, paths }` buckets, listing up to ten paths per bucket (the count stays exact) and rendering as `added:` / `removed:` / `changed:` lines.
-- `src/files.js` (`extensionOf`, `isCodeFile`, `isTextual`, `textToken`, `indexToken`) and `test/files.test.mjs`.
+- `src/files.js` (`extensionOf`, `isCodeFile`, `isTextual`, `textToken`, `fileToken`) and `test/files.test.mjs`.
+
+### Fixed
+
+- **A directory compared with an archive reported unchanged files as modified.** The archive side built its file index from the entries it kept for scanning, so `LICENSE`, `.gitignore`, `icon.svg`, `docs/HANDOFF.md` and every other file outside the code extension list were recorded as `size:N` while the directory side recorded a content hash. Both sides now hash the bytes they send to the index (`recordEntry` in `src/audit.js`, `fileToken` in `src/files.js`).
+- **A same-size edit outside the code extensions was invisible.** Files were classified as text by extension, so a one-character change in a `.md` file (or any other unscanned text) compared equal. Comparison now classifies text by content (UTF-8 decodable, no NUL, ≤ 2 MB), and the diff file lists make the change visible.
+- **Binary files are compared by content too**: the archive side has the bytes anyway, so a same-size binary edit no longer hides — and a directory-vs-directory comparison regained the sensitivity it had before 0.7.0.
 
 ### Changed
 
-- **Content-based comparison for every file**: the archive side now hashes the bytes of entries it does not keep for scanning, instead of recording only `size:N`. That removes the asymmetry that reported unchanged `LICENSE` / `.gitignore` / `icon.svg` / `docs/HANDOFF.md` as modified whenever a directory was compared with an archive.
-- **Text detection by content, not extension**: comparison now classifies text from the bytes (UTF-8 decodable, no NUL, ≤2 MB), so a one-character edit in a `.md` file is visible even when the size is unchanged. Text is hashed with CRLF folded to LF, so a Windows checkout and the published tarball compare equal.
-- `tar.js`'s `onEntry` callback now receives the entry bytes (`(path, size, data)`), which both sources use to build their index; the local source records a normalized `token` per file.
+- Text tokens fold CRLF to LF before hashing, so a Windows checkout and the published tarball of the same file compare equal.
+- `tar.js`'s `onEntry` callback now receives the entry bytes (`(path, size, data)`); the local source records a token per file from the same function.
+- The diff index is capped at the same 2000 entries as the file scan, so a package above the cap compares the same subset on both sides; the audit limit note still says so.
 
 ### Tests
 
-- 55 unit tests, still offline: new file-classification and token cases, bucket-shaped diff assertions, and a cross-kind fixture proving that a same-size prose edit is reported, an untouched binary never is, and a same-size binary edit is invisible (documented limitation).
+- 59 unit tests, still offline: file classification and token cases (CRLF folding, 2 MB boundary, binary content hash), a directory-vs-archive fixture using the production token function (proving the false positives are gone and a same-size prose edit is reported), and a rendered-diff case covering the ` (+N more)` truncation.
 
 ## [0.6.0] - 2026-11-28
 
