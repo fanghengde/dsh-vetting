@@ -1,9 +1,9 @@
 {
   "name": "dsh-vetting",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": false,
   "type": "module",
-  "description": "Vet a DSH plugin before installing it: audit a published npm tarball (integrity-checked) or a local directory (fingerprinted), with install hooks, DSH manifest, code-scan findings with file:line evidence, network hosts and a graded verdict.",
+  "description": "Vet a DSH plugin before installing it: audit a published npm tarball (integrity-checked), a local directory (fingerprinted) or a GitHub repository pinned to a commit, with install hooks, DSH manifest, code-scan findings with file:line evidence, network hosts and a graded verdict.",
   "keywords": [
     "dsh",
     "deepseek-harness",

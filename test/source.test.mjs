@@ -38,8 +38,13 @@ test('classifySpec separates registry specs from local directories', () => {
   assert.deepEqual(classifySpec('~/plugin'), { kind: 'directory', path: '~/plugin' })
 })
 
+test('classifySpec recognises GitHub sources', () => {
+  assert.deepEqual(classifySpec('github:fanghengde/dsh-vetting'), { kind: 'github', user: 'fanghengde', repo: 'dsh-vetting', ref: '' })
+  assert.deepEqual(classifySpec('github:fanghengde/dsh-vetting#main'), { kind: 'github', user: 'fanghengde', repo: 'dsh-vetting', ref: 'main' })
+})
+
 test('classifySpec refuses sources it cannot audit, with an actionable reason', () => {
-  for (const spec of ['github:user/repo', 'git+https://example.com/x.git', 'https://example.com/x.tgz']) {
+  for (const spec of ['git+https://example.com/x.git', 'https://example.com/x.tgz']) {
     assert.throws(() => classifySpec(spec), error => error.code === 'unsupported-spec')
   }
   assert.throws(() => classifySpec(''), error => error.code === 'invalid-spec')

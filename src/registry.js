@@ -95,13 +95,25 @@ async function request (url, options) {
   }
   if (options.notFoundStatuses?.includes(response.status) === true) {
     await response.body?.cancel().catch(() => {})
-    throw new AuditError('not-found', `${options.notFoundLabel ?? url} was not found on the registry (HTTP ${response.status})`)
+    throw new AuditError('not-found', `${options.notFoundLabel ?? url} was not found (HTTP ${response.status})`)
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
     throw new AuditError('network', `${url} answered ${response.status} ${response.statusText}`)
   }
   return await readBodyCapped(response, options.maxBytes)
+}
+
+/** Fetch one URL into a Buffer with a timeout, a byte ceiling and AuditError mapping. */
+export async function requestBytes (url, options) {
+  return await request(url, {
+    signal: options.signal,
+    timeoutMs: options.timeoutMs ?? 20_000,
+    maxBytes: options.maxBytes,
+    headers: { 'user-agent': USER_AGENT, ...options.headers },
+    notFoundStatuses: options.notFoundStatuses,
+    notFoundLabel: options.notFoundLabel
+  })
 }
 
 /** Full packuments stay small for most packages; huge ones fall back to abbreviated metadata. */

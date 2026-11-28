@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "插件审查",
-    "description": "安装前审查第三方插件：registry 包按 dist.integrity 校验后内存解包，本地目录就地取快照并给出指纹；两者都返回带 file:line 证据的分级结论，而不是二值判断。",
+    "description": "安装前审查第三方插件：registry 包按 dist.integrity 校验后内存解包，本地目录就地取快照并给出指纹，GitHub 仓库先钉 commit 再对归档算指纹；三者都返回带 file:line 证据的分级结论，而不是二值判断。",
     "detail": "docs/DETAIL.md"
   }
 }

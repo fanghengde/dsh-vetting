@@ -1,6 +1,6 @@
 # dsh-vetting
 
-安装第三方 DSH 插件前的只读审查工具。`plugin_audit` 对 registry 包只读取 npm 元数据与 tarball（不落盘、不安装、不改 profile）；对本地目录只读取文件、就地生成快照指纹。
+安装第三方 DSH 插件前的只读审查工具。`plugin_audit` 对 registry 包只读取 npm 元数据与 tarball（不落盘、不安装、不改 profile）；对本地目录只读取文件、就地生成快照指纹；对 GitHub 仓库先解析到具体 commit、再下载该 commit 的归档并算指纹。
 
 ## 它回答什么问题
 
@@ -24,6 +24,8 @@ plugin_audit spec="@vlln/dsh-autofork"
 plugin_audit spec="dsh-better-sidebar@0.33.0"
 plugin_audit spec="file:./my-plugin"          # 本地目录快照
 plugin_audit spec="link:D:/Workspace/my-plugin"
+plugin_audit spec="github:fanghengde/dsh-vetting"        # 解析到 commit 后审
+plugin_audit spec="github:fanghengde/dsh-vetting#v0.4.0" # 指定 ref
 ```
 
 命令行（开发期）：
@@ -60,6 +62,16 @@ source: directory D:\Workspace\dsh-vetting
 - **不缓存**：工作副本随时会变，缓存命中只会给出过时结论。
 - 硬上限：2000 个保留文件 / 96MB；单文件超 2MB 仍计入 `payload` 与指纹，但不进代码扫描。
 
+## GitHub 源（0.5.0）
+
+`github:user/repo` 或 `github:user/repo#ref` 走 GitHub API 解析 ref，再下载 codeload 归档：
+
+- **先钉 commit，再下载**：ref 为空时解析 `HEAD`，分支名与 tag 都会先换成 40 位 commit sha；`source.path` 写成 `owner/repo#<sha>`，避免"审的是 main，装的是明天的 main"。
+- **指纹是归档的 sha256**：`source.fingerprint` 对下载到的 `.tar.gz` 整体取 sha256（不是解包后内容），安装侧只要拿到同一个 commit 的归档就能对齐。
+- **archives 前缀自动剥离**：codeload 归档顶层是 `<repo>-<sha>/`，解包时用 `strip` 去掉；其余检查与 registry tarball 完全同一条路径（`inspectArchive`）。
+- **诚实标注**：`limits` 写 `non-registry-source: github commit <sha>; fingerprint is the sha256 of the downloaded archive`，`provenance.integrity` 留空、`maintainers`/`published` 为空（GitHub 没有这些元数据）。
+- **不缓存**：仓库随时会动，缓存的"结论"可能与当前分支不符；同一 commit 重审代价只是一次下载。
+
 ## 缓存
 
 packument 与报告都做进程内缓存（DSH 宿主是长驻进程，重复审同一个包不必重下几十 MB）：
@@ -74,10 +86,10 @@ packument 与报告都做进程内缓存（DSH 宿主是长驻进程，重复审
 ## 测试
 
 ```powershell
-npm test        # node --test test/，39 个用例，断网可跑
+npm test        # node --test test/，43 个用例，断网可跑
 ```
 
-用例用自建 ustar 写入器在内存里造 tarball，用 `mkdtemp` 造临时目录，覆盖 tar 解析（前缀剥离、目录跳过、超限截断）、各规则的命中与不命中（含“自家 API key 不算外泄”“注释里的 eval 不算”）、本地源的 spec 归类/跳过规则/指纹稳定性与敏感性/超限文件/符号链接/证据路径、报告三档判定与文本渲染、输出 schema 的形状一致性。回归基线仍以真实包为准（见下节），两者互补：单测防行为漂移，回归防规则与世界脱节。
+用例用自建 ustar 写入器在内存里造 tarball，用 `mkdtemp` 造临时目录，覆盖 tar 解析（前缀剥离、目录跳过、超限截断）、各规则的命中与不命中（含“自家 API key 不算外泄”“注释里的 eval 不算”）、本地源的 spec 归类/跳过规则/指纹稳定性与敏感性/超限文件/符号链接/证据路径、GitHub spec 解析与 API/codeload URL 拼接、报告三档判定与文本渲染、输出 schema 的形状一致性。回归基线仍以真实包为准（见下节），两者互补：单测防行为漂移，回归防规则与世界脱节。
 
 ## 本地开发安装（重要）
 
@@ -137,12 +149,13 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 | `@xrn1997/dsh-session-delete@0.11.0` | OK（`prepack` 不算安装钩子） | 仅 info：`build-script` ×1、`credential-word` ×2 |
 | `billion-context@0.1.216` | 不因体量失败 | REVIEW，`raw-socket` warn ×1（46MB packument 在 64MB 上限内，未触发 corgi 回退） |
 | `file:./`（本仓库自扫） | REVIEW，0 high | `source.kind = directory`、`source.fingerprint` 稳定；仅 `raw-socket` warn ×1（`src/rules.js` 的 pattern 字符串）+ 4 条 info；hooks `none`、bundle `true` |
+| `github:fanghengde/dsh-vetting` | 与本仓库自扫同源、REVIEW / 0 high | `source: github fanghengde/dsh-vetting#<sha>`、`fingerprint` 为归档 sha256；finding 与目录自扫一致（证明归档与工作树同源） |
 | `dsh-plugin-does-not-exist-xyz` | UNKNOWN，不抛异常 | `problem: not-found (… HTTP 404)` |
 
 ## 边界
 
-- 受审对象：registry 包与本地目录；`git+` / `github:` / 远程 tarball URL 一律返回 `problem: "unsupported-spec"` 并在 `reason` 里给出替代做法（clone 后审目录）。GitHub 源是下一阶段。
-- 本地目录没有 registry 摘要：它证明“这份快照没变过”，不能证明“等于 npm 上那一版”；跨来源比较请同时看 `provenance.version` 与 `source.fingerprint`。
+- 受审对象：registry 包、本地目录、GitHub 仓库（`github:user/repo[#ref]`，一次审计对应一个 commit）。`git+https:` / `ssh:` / 远程 tarball URL 仍返回 `problem: "unsupported-spec"` 并在 `reason` 里给出替代做法（`github:` 或 clone 后审目录）。
+- 本地目录没有 registry 摘要：它证明“这份快照没变过”，不能证明“等于 npm 上那一版”；GitHub 源同理，commit sha 钉住的是仓库状态，不等于 registry 上那个版本。跨来源比较请同时看 `provenance.version` 与 `source.fingerprint`。
 - 不对客户端渲染代码做浏览器环境推断，不做 AST 数据流分析——规则是文本匹配，用于分流「可以装」「需要人看一眼」「别装」，不做证明。
 - 硬上限：tarball 40MB（压缩）、解压总量 96MB、单文件 2MB、最多 2000 个保留文件、packument 64MB；本地目录同样 2000 文件 / 96MB；触顶写入 `limits` 而不是抛错。
 - packument 超过 64MB 时自动回退到 npm 的 corgi 文档（`application/vnd.npm.install-v1+json`）：仍能定位版本与 tarball，但 `maintainers` / `published` 为空，并在 `limits` 里注明 `packument-too-large`——降级要可见，不能静默。
@@ -167,7 +180,7 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 
 - 包名 `dsh-vetting`（MIT，GitHub `fanghengde/dsh-vetting`）。发布现状：**GitHub 已发布**（`dsh plugin --profile desktop add github:fanghengde/dsh-vetting` 实测可装）；**npm 待账号**，代码与 `publishConfig` 已就绪。
 - `publishConfig.registry` 固定 `https://registry.npmjs.org/`——本机 npm 默认走 `registry.npmmirror.com` 镜像，只适合安装，发布必须打到源站。
-- 发布前检查：`npm test`（39 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
+- 发布前检查：`npm test`（43 个用例、断网可跑）→ `node scripts/smoke.mjs --dir .`（自扫应得 REVIEW、0 high）→ `npm pack --dry-run`（不含 `test/`、`scripts/`、`docs/HANDOFF.md`）。
 - 版本策略：`0.x` 阶段 minor 进位表示规则或输出契约变化（新增字段、改 verdict 语义），patch 只修 bug；`schema` 变化（`REPORT_SCHEMA`）必须走 minor，并有 `test/schema.test.mjs` 兜底。
 - 本地开发：`dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline`，改完**重启 DSH** 才生效。
 

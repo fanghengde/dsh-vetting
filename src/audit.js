@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { AuditError, fetchPackument, fetchTarball, resolveRegistry, retargetTarball } from './registry.js'
+import { fetchGitHubTarball, resolveCommit } from './github.js'
 import { classifySpec, readDirectorySource } from './source.js'
 import { walkTar } from './tar.js'
 import { collectHosts, dependencyFindings, buildScriptFindings, buildScriptsOf, hooksOf, hookFindings, manifestFindings, patchFindings, scanFiles, sortFindings } from './rules.js'
@@ -210,6 +211,48 @@ function applyPackageChecks (report, { pkg, textFiles, seenPaths, patchText }) {
   report.scan.bytesScanned = textFiles.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0)
 }
 
+/** Gunzip a tarball held in memory, naming which ceiling was hit. */
+function unpackTar (compressed) {
+  try {
+    return gunzipSync(compressed, { maxOutputLength: LIMITS.unpackedBytes })
+  } catch (error) {
+    if (error instanceof Error && /maxOutputLength|buffer/i.test(error.message)) {
+      throw new AuditError('too-large', `unpacked tarball exceeds ${LIMITS.unpackedBytes} bytes`)
+    }
+    throw new AuditError('invalid-package', `tarball is not valid gzip: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/**
+ * Read a tar archive, fill the payload/scan fields and run every check.
+ * @param {object} report - mutated in place.
+ * @param {Buffer} tar - uncompressed tar bytes.
+ * @param {{strip?: string}} [options] - extra leading segment to remove (GitHub archives).
+ */
+function inspectArchive (report, tar, options = {}) {
+  const seenPaths = new Set()
+  const archive = walkTar(tar, {
+    maxBytes: LIMITS.unpackedBytes,
+    maxEntries: LIMITS.entries,
+    strip: options.strip ?? '',
+    onEntry: path => seenPaths.add(path),
+    want: (path, size) => path === 'package.json' || (isTextFile(path) && size <= LIMITS.fileBytes)
+  })
+  const textFiles = archive.files.map(file => ({ path: file.path, text: file.data.toString('utf8') }))
+
+  report.payload.files = archive.entries
+  report.payload.bytes = archive.totalBytes
+  report.scan.filesSkipped = archive.skipped
+  if (archive.truncated) report.limits.push(archive.error === '' ? 'archive-truncated' : archive.error)
+
+  const manifestFile = archive.files.find(file => file.path === 'package.json')
+  if (manifestFile === undefined) throw new AuditError('invalid-package', 'archive has no root package.json')
+  const pkg = parseManifest(manifestFile)
+  fillManifestProvenance(report, pkg)
+  applyPackageChecks(report, { pkg, textFiles, seenPaths, patchText: patchTextOf(archive.files) })
+  return pkg
+}
+
 function fail (report, error) {
   if (error instanceof Error && error.name === 'AbortError') throw error
   report.ok = false
@@ -309,37 +352,8 @@ async function auditRegistry (spec, plan, options) {
       else if (mismatch !== '') throw new AuditError('integrity-mismatch', `${plan.name}@${version} tarball ${mismatch}`)
     }
 
-    let tar
-    try {
-      tar = gunzipSync(compressed, { maxOutputLength: LIMITS.unpackedBytes })
-    } catch (error) {
-      if (error instanceof Error && /maxOutputLength|buffer/i.test(error.message)) {
-        throw new AuditError('too-large', `unpacked tarball exceeds ${LIMITS.unpackedBytes} bytes`)
-      }
-      throw new AuditError('invalid-package', `tarball is not valid gzip: ${error instanceof Error ? error.message : String(error)}`)
-    }
-
-    const seenPaths = new Set()
-    const archive = walkTar(tar, {
-      maxBytes: LIMITS.unpackedBytes,
-      maxEntries: LIMITS.entries,
-      onEntry: path => seenPaths.add(path),
-      want: (path, size) => path === 'package.json' || (isTextFile(path) && size <= LIMITS.fileBytes)
-    })
-    const textFiles = archive.files.map(file => ({ path: file.path, text: file.data.toString('utf8') }))
-
-    report.payload.files = archive.entries
-    report.payload.bytes = archive.totalBytes
-    report.scan.filesSkipped = archive.skipped
-    if (archive.truncated) report.limits.push(archive.error === '' ? 'archive-truncated' : archive.error)
-
-    const manifestFile = archive.files.find(file => file.path === 'package.json')
-    if (manifestFile === undefined) throw new AuditError('invalid-package', 'tarball has no root package.json')
-    const pkg = parseManifest(manifestFile)
-    fillManifestProvenance(report, pkg)
+    const pkg = inspectArchive(report, unpackTar(compressed))
     report.provenance.maintainers = maintainersOf(packument, pkg)
-
-    applyPackageChecks(report, { pkg, textFiles, seenPaths, patchText: patchTextOf(archive.files) })
     report.ok = true
   } catch (error) {
     fail(report, error)
@@ -350,8 +364,42 @@ async function auditRegistry (spec, plan, options) {
 }
 
 /**
- * Audit one spec: a published registry package, or a local directory.
- * @param {string} spec - `name`, `name@version`, `@scope/name[@version]`, `file:./dir`, `link:../dir`, or a path.
+ * Audit a GitHub repository at one commit: resolve the ref, download the
+ * codeload archive, then run the same checks as any other tarball.
+ * @param {string} spec
+ * @param {{user: string, repo: string, ref: string}} plan
+ */
+async function auditGithub (spec, plan, options) {
+  const report = emptyReport(spec)
+  try {
+    const label = `${plan.user}/${plan.repo}`
+    const sha = await resolveCommit(plan.user, plan.repo, plan.ref, options.signal)
+    const compressed = await fetchGitHubTarball(plan.user, plan.repo, sha, {
+      signal: options.signal,
+      maxBytes: LIMITS.tarballBytes
+    })
+    report.source = {
+      kind: 'github',
+      path: `${label}#${sha}`,
+      fingerprint: `sha256:${createHash('sha256').update(compressed).digest('hex')}`,
+      files: 0,
+      bytes: compressed.length
+    }
+    report.limits.push(`non-registry-source: github commit ${sha}; fingerprint is the sha256 of the downloaded archive`)
+    const pkg = inspectArchive(report, unpackTar(compressed), { strip: `${plan.repo}-${sha}/` })
+    report.source.files = report.payload.files
+    report.provenance.repository = `https://github.com/${label}`
+    report.provenance.maintainers = maintainersOf({}, pkg)
+    report.ok = true
+  } catch (error) {
+    fail(report, error)
+  }
+  return buildReport(report)
+}
+
+/**
+ * Audit one spec: a published registry package, a local directory or a GitHub repository.
+ * @param {string} spec - `name`, `name@version`, `@scope/name[@version]`, `file:./dir`, `link:../dir`, a path, or `github:user/repo[#ref]`.
  * @param {{registry?: string, signal?: AbortSignal}} [options]
  * @returns {Promise<object>} the fixed-shape report.
  */
@@ -365,5 +413,6 @@ export async function auditSpec (spec, options = {}) {
     return buildReport(report)
   }
   if (plan.kind === 'directory') return auditDirectory(spec, plan)
+  if (plan.kind === 'github') return await auditGithub(spec, plan, options)
   return await auditRegistry(spec, { name: plan.name, version: plan.version }, options)
 }

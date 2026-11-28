@@ -2,6 +2,21 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- **GitHub sources**: `github:user/repo` and `github:user/repo#ref` are now audited. The ref is resolved to a commit sha first (`HEAD` when omitted), the codeload archive for that sha is downloaded, and every existing check runs on it exactly as on a registry tarball. `source.kind` becomes `github` and `source.path` is `owner/repo#<sha>`.
+- **Commit-pinned fingerprints**: a GitHub audit reports `source.fingerprint` as the sha256 of the downloaded archive, so a branch name never hides which bytes were reviewed. `limits` marks it a non-registry source (`non-registry-source: github commit <sha>`).
+- `src/github.js` (`parseGitHubSpec`, `commitApiUrl`, `codeloadUrl`, `resolveCommit`, `fetchGitHubTarball`) and `test/github.test.mjs` (spec parsing, API/codeload URL construction); `tar.js` gained a `strip` option for the `<repo>-<sha>/` archive prefix.
+
+### Changed
+
+- `classifySpec` returns a GitHub plan instead of refusing it; `git+https:`, `ssh:` and remote tarball URLs are still `unsupported-spec`.
+- `not-found` reasons no longer claim every missing thing was "not found on the registry" (`repository owner/repo was not found (HTTP 404)`).
+- `auditSpec` dispatches three ways (registry / directory / GitHub); all three share `inspectArchive` + `applyPackageChecks`, so a rule cannot apply to only one source.
+- GitHub audits are not cached: a repository moves, and a cached verdict could describe a different branch.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

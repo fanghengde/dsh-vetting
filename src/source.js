@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 import { AuditError, parseSpec } from './registry.js'
+import { parseGitHubSpec } from './github.js'
 
 /**
  * Ceilings for a local snapshot. They mirror the tarball limits so a directory
@@ -39,15 +40,16 @@ function looksLikePath (text) {
 
 /**
  * Decide what kind of thing `value` points at.
- * Local directories are audited in place; anything that would need a git client
- * or a remote tarball is still refused, with a message that says what to do instead.
- * @returns {{kind: 'registry', name: string, version?: string} | {kind: 'directory', path: string}}
+ * Registry packages, local directories and GitHub repositories are audited in
+ * place; anything that would need a git client or a remote tarball URL is
+ * still refused, with a message that says what to do instead.
+ * @returns {{kind: 'registry', name: string, version?: string} | {kind: 'directory', path: string} | {kind: 'github', user: string, repo: string, ref: string}}
  */
 export function classifySpec (value) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (text === '') throw new AuditError('invalid-spec', 'spec is empty')
   if (/^github:/i.test(text)) {
-    throw new AuditError('unsupported-spec', 'GitHub sources are not supported yet; audit the published package name, or clone it and audit the directory')
+    return { kind: 'github', ...parseGitHubSpec(text) }
   }
   if (/^(?:git\+|git:|ssh:)/i.test(text)) {
     throw new AuditError('unsupported-spec', 'git and ssh sources are not supported; clone the repository and audit the directory instead')
