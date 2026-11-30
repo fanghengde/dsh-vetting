@@ -2,6 +2,14 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Docs
+
+- New `docs/DETAIL.md` section "判读与处置": how to read the three layers of findings, what to do for each verdict, how to discount a report that carries `limits`, and how to trial-install with a clean rollback. It also records that the tool does not store "already reviewed" decisions — verify with `compare` (`findingsAdded` empty) instead of memory.
+- README's verdict section now says a report is evidence rather than a stamp, and points at that section.
+- `docs/HANDOFF.md`: the pending `plugin-vetting` skill is marked superseded — evidence gathering, the rule table and the output format are code now (`plugin_vetting`), so a skill that restates them would only drift from this repository.
+
 ## [0.8.0] - 2026-11-28
 
 ### Changed

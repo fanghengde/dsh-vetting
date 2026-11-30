@@ -165,9 +165,47 @@ dsh plugin --profile desktop add link:D:/Workspace/dsh-vetting --offline
 
 `EXPECTED_HOSTS`（接入 `dsh.internal` / `www.w3.org` / `localhost` / `127.0.0.1`）只影响 `hosts[].unexpected` 标记，不参与 `verdict`：本地回环与 DSH 内部地址属于正常通信，W3C 域名基本是 SVG 命名空间。
 
+## 判读与处置
+
+`verdict` 是分流的起点，不是结论。工具只做取证与机械判定，背书仍然归人；下面这套读法是工具不做的那部分。
+
+**1. 先看三行**：`verdict` → `install` 段（`spec` + `integrity`，这两个字符串才是你以后要钉住的东西）→ `limits`（有没有打折，见本节末）。
+
+**2. findings 按可信度分层**，不是按计数排优先级：
+
+| 层 | 规则 | 怎么读 |
+| --- | --- | --- |
+| 结构性（优先，几乎不误报） | `patch-inline-js`、`patch-security-override`、`manifest-missing-*`、`install-hook` | 读原文：patch 层是装载期唯一会执行任意代码的入口，manifest 缺文件则是"装上就是坏的" |
+| 材料 + 动作（中高可信） | `credential-key`、`secret-exfil`、`eval-decoded`、`obfuscation` | 命中要求「材料 + 邻近动作」，误报少；但仍要看邻近的是不是真的读取/外发 |
+| 能力描述（通常无需动作） | `credential-word`、`child-process`、`base64-decode`、`dot-env-access`、`build-script`、`fs-delete`、`raw-socket` | 只说明"这个插件有这个能力"，归档/终端/头像解析类插件都会命中 |
+
+**3. 处置动作**：
+
+| verdict | 动作 |
+| --- | --- |
+| `ok` | 直接装，装的时候用 `install.spec`（版本已钉住）；以后想确认"是不是同一份"，比对 `integrity` |
+| `review` | 逐条读 warn 的 evidence；warn 全是能力描述类时可按 `ok` 处理，其余按 `reject` 的标准读 |
+| `reject` | 读每条 high 的**原文**而不是规则名。只有当你能解释"这段代码为什么必须这么写"才继续 |
+| `unknown` | 不算通过。`not-found` 核对包名拼写、`network` 重试、`integrity-mismatch` 直接停、`unsupported-spec` 换来源（clone 后审目录或改用 `github:`） |
+
+**4. 反复出现的良性 high 怎么处理**：工具不保存"已人工确认"，所以同一个包同一版本每次审都会报同一条 high。可验证的做法是拿相邻版本跑 `compare`——`findingsAdded` 为空就说明新版本没有新增风险类别，这比"我记得上次看过"可靠。需要留痕时，把结论（含 `integrity` 与日期）写进被审仓库的 issue 或本地笔记。
+
+**5. `limits` 一律改变结论强度**：
+
+| limits | 影响 |
+| --- | --- |
+| `integrity-unverified` / `non-registry-source` | 字节没有被 registry 摘要钉住：只证明"这份快照没变过"，不能证明"等于 npm 上那一版" |
+| `diff-index-capped` / `local-truncated` | 文件索引触顶，diff 可能多报增删；只按上限内的子集看 |
+| `packument-too-large` | `maintainers` / `published` 缺失，provenance 只剩版本与 tarball |
+| `compare-skipped` | 没有 diff，只能单点判断 |
+
+**6. 想装但还没底时的隔离试用**：先把 tarball 下到临时目录（`npm pack <spec>`，或直接打开 `install` 段对应的 `https://registry.npmjs.org/<name>/-/<name>-<version>.tgz`）手读 `cordis.patch.yml` 与 `package.json` 的 `dsh` 字段；确认要试装就装，装完立即用 `plugin_manager` 的 `remove_bundle`（或 `dsh plugin --profile <p> remove <name>`）回退，并确认 `dsh.profile.bundles` 里已清干净。
+
+一个真实例子：`dsh-better-sidebar@0.33.0` 的 `patch-inline-js` 来自 `disabled: !!js "[...ctx.loader.entries()].some(…)"`，读过表达式可知是防双载守卫（聚合 bundle 已挂同一包时让位，避免 `duplicate prefix route` 把整棵插件树打挂）；但同一个位置若换成网络请求或文件写入，就不再良性——所以判据是**表达式内容**，不是规则名。
+
 ## 回归样本
 
-改动规则后跑这三个，结论应与下表一致（2026-11-28 实测）：
+改动规则或判读口径后跑下面这些，结论应与下表一致（2026-11-30 复核）：
 
 | 样本 | 期望 | 实测 |
 | --- | --- | --- |

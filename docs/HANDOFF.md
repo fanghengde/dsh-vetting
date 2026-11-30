@@ -2,6 +2,8 @@
 
 > 这份文档是给「新会话」的交接说明。目的是让新会话不必重读历史就能直接开工。
 > 写于 2026-11-27，DSH 0.2.2-rc.5，profile=desktop，工作区 D:\Workspace。
+>
+> **2026-11-30 更新**：MVP 与后续阶段（信任层 / 覆盖层 / 工作流层 / 发布层）都已完成，当前版本 0.8.0，工具名 `plugin_vetting`。本文档保留为历史与设计依据；现状、用法与判读口径以 `README.md` 和 `docs/DETAIL.md` 为准。文中「待用户确认的判读技能」一条已作废（见第二节）。
 
 ## 一、目标（用户已批准）
 
@@ -22,7 +24,7 @@
 | 资产 | 路径 | 说明 |
 |---|---|---|
 | 审查脚本（参考实现） | `D:\Workspace\scripts\dsh-plugin-audit.ps1` | 已跑通，逻辑与输出格式就是移植蓝本 |
-| 判读技能 | `~/.dsh/skills/../plugin-vetting`（技能库中，待用户确认） | 结论模板、红线清单、限制说明 |
+| 判读技能 | ~~`~/.dsh/skills/../plugin-vetting`~~ | **已由插件取代（0.8.0）**：取证、规则表、输出格式都成了可复算的代码（`plugin_vetting`），再写一份技能只会与本仓库的规则表形成第二真相源。判读经验已并入 `docs/DETAIL.md` 的「判读与处置」一节 |
 
 脚本当前输出段：`maintainers / published / repository / license / deps` → `INSTALL HOOKS` → `dsh manifest` → `cordis.patch.yml 有效行` → `code scan`（带 file:line）→ `network hosts`。
 

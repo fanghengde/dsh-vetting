@@ -70,6 +70,8 @@ A DSH plugin is a bundle patch: once installed it runs with the host's privilege
 
 `unknown` is never "safe". It names a `problem` and a `reason`; unavailable versions and integrity mismatches are reported by name.
 
+A report is evidence, not a rubber stamp. `install.integrity` pins the exact bytes you audited, `limits` says where the evidence is weaker, and every finding carries a `file:line`. How to weigh each rule layer, when a `reject` deserves a second read, and how to roll back a trial install are written up in [`docs/DETAIL.md`](docs/DETAIL.md) ("判读与处置").
+
 ## What gets checked
 
 Text rules require **material + action** in the same neighbourhood, so UI copy that merely says "credentials" stays `info`:
